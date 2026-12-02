@@ -19,7 +19,9 @@
       }
     ],
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@aurtistic/studio-core": ["./packages/studio-core/src/index.ts"],
+      "@aurtistic/studio-core/*": ["./packages/studio-core/src/*"]
     }
   },
   "include": [

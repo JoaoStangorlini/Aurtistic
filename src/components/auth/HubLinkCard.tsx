@@ -67,7 +67,7 @@ export function HubLinkCard({ hubConnection, userEmail }: HubLinkCardProps) {
   };
 
   return (
-    <div className="bg-surface border border-border-subtle rounded-2xl p-6 shadow-xl space-y-5">
+    <div className="backdrop-card border-b border-border-subtle pb-5 space-y-5">
       {/* Cabeçalho */}
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">

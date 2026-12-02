@@ -53,7 +53,7 @@ export default async function LabDivPage({ searchParams }: LabDivPageProps) {
   }
 
   // 1. Busca organização pelo slug ou UUID
-  let query = supabase.from('organizations').select('*');
+  let query = supabase.from('organizations').select('*').is('archived_at', null);
   if (isUuid(targetOrgParam)) {
     query = query.eq('id', targetOrgParam);
   } else {

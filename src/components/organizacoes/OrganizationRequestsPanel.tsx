@@ -10,6 +10,7 @@ import {
   createOrganizationRequestAction,
   updateOrganizationRequestStatusAction,
 } from '@/app/(dashboard)/organizacoes/actions';
+import { createStudioProjectAction } from '@/app/(dashboard)/organizacoes/studio-projects-actions';
 
 export type RequestItemType = 'pedido' | 'sugestao';
 export type RequestPriority = 'Baixa' | 'Média' | 'Alta' | 'Urgente';
@@ -517,6 +518,32 @@ export function OrganizationRequestsPanel({
                 <div className="flex items-center justify-between text-[10px] text-fg-muted border-t border-border-subtle pt-2">
                   <span>Enviado por: {it.created_by_name}</span>
                   <span>{new Date(it.created_at).toLocaleDateString('pt-BR')}</span>
+                </div>
+
+                <div className="flex items-center justify-end pt-1">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await createStudioProjectAction({
+                        organizationId: organization.id,
+                        title: it.title,
+                        projectType: it.type === 'sugestao' ? 'proposta' : 'post',
+                        initialPhase: 'sugestao',
+                        subteamId: it.subteam_id || null,
+                        objectivesMarkdown: it.description,
+                        sourceRequestId: it.id,
+                      });
+                      if (res.ok && res.project) {
+                        window.location.href = `/labdiv?view=studio`;
+                      } else {
+                        alert(res.error || 'Não foi possível criar o projeto no Studio.');
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded-lg border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-[11px] font-bold text-amber-300 flex items-center gap-1 cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[14px]">auto_awesome</span>
+                    <span>Transformar em Projeto no Studio</span>
+                  </button>
                 </div>
 
                 {/* Resposta do Administrador */}

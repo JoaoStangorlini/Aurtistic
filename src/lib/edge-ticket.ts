@@ -27,21 +27,21 @@ export const DEFAULT_ECOSYSTEM_ORGS_BY_ID: Record<
     id: '1ab41410-0000-4000-8000-000000000001',
     slug: 'labdiv',
     name: 'LabDiv',
-    storage_quota_bytes: 53687091200,
+    storage_quota_bytes: 26843545600,
     storage_used_bytes: 0,
   },
   '1ab41410-0000-4000-8000-000000000002': {
     id: '1ab41410-0000-4000-8000-000000000002',
     slug: 'show-da-fisica',
     name: 'Show de Física',
-    storage_quota_bytes: 53687091200,
+    storage_quota_bytes: 26843545600,
     storage_used_bytes: 0,
   },
   '1ab41410-0000-4000-8000-000000000003': {
     id: '1ab41410-0000-4000-8000-000000000003',
     slug: 'hs',
     name: 'Hackerspace IFUSP',
-    storage_quota_bytes: 53687091200,
+    storage_quota_bytes: 26843545600,
     storage_used_bytes: 0,
   },
 };
@@ -314,7 +314,7 @@ export async function issueOrganizationVaultSession(
 
   const effectiveQuotaBytes = hasBoost
     ? org.storage_boost_bytes
-    : Math.max(0, org.storage_quota_bytes || 50 * 1024 * 1024 * 1024);
+    : Math.max(0, org.storage_quota_bytes || 25 * 1024 * 1024 * 1024);
 
   const usedBytes = org.storage_used_bytes || 0;
   const serverUrl = getEdgeStorageServerUrl();

@@ -25,7 +25,8 @@ import { OrganizationScheduleAttendancePanel } from './OrganizationScheduleAtten
 import { OrganizationAdminModal } from './OrganizationAdminModal';
 import { OrganizationMaterialSelector } from './OrganizationMaterialSelector';
 import { OrgBenchStockPanel } from './OrgBastidoresModules';
-import { OrganizationPostStudio } from './studio/OrganizationPostStudio';
+import { OrganizationPostStudio } from '@aurtistic/studio-core';
+import { AurtisticStudioAdapterProvider } from '@/lib/studio/aurtistic-studio-adapter';
 import { TasksView } from '@/components/dashboard/TasksView';
 import {
   createOrganizationMeetingAction,
@@ -137,7 +138,7 @@ export function LabDivWorkspaceClient({
   };
   const { tokens } = useOrganizationBrand();
   const { setIsStudioActive } = useTheme();
-  const [studioStage, setStudioStage] = useState<'launcher' | 'editor' | 'publish'>('launcher');
+  const [studioStage, setStudioStage] = useState<'launcher' | 'project' | 'editor' | 'publish'>('launcher');
   const searchParams = useSearchParams();
   const queryView = searchParams?.get('view');
   const userSwitchedRef = React.useRef(false);
@@ -405,69 +406,16 @@ export function LabDivWorkspaceClient({
               <span>Studio</span>
             </button>
           </div>
-          {activeMacroView === 'studio' && !isPersonalStudio && (
-            <div
-              className="flex items-center gap-2.5 px-3.5 py-1.5 rounded-2xl bg-surface/90 border border-border-subtle shadow-xs backdrop-blur-xs transition-all animate-in fade-in duration-200"
-              title="Integração Oficial de Ecossistema: HUB LabDiv × Aurtistic"
-            >
-              <div className="flex items-center gap-1.5">
-                <img
-                  src="/icone-HUBLabDiv.svg"
-                  alt="HUB LabDiv"
-                  className="h-4.5 w-4.5 object-contain"
-                  onError={(e) => {
-                    (e.currentTarget as HTMLImageElement).style.display = 'none';
-                  }}
-                />
-                <span className="font-black text-xs text-fg tracking-tight">HUB</span>
-                <span
-                  className="font-black text-xs tracking-tight bg-clip-text text-transparent"
-                  style={{
-                    backgroundImage: `linear-gradient(90deg, ${tokens.containerColor || '#0F4780'}, ${tokens.primaryColor || '#1F9FCF'})`,
-                  }}
-                >
-                  LabDiv
-                </span>
-              </div>
-
-              <span className="text-[11px] font-bold text-fg-muted opacity-60">×</span>
-
-              <div className="flex items-center gap-1.5">
-                <img
-                  src="/icons/icon-purple-gold.png"
-                  alt="Aurtistic"
-                  className="h-4 w-4 object-contain rounded-xs"
-                  onError={(e) => {
-                    const el = e.currentTarget as HTMLImageElement;
-                    if (!el.src.includes('aurtistic-icon.png')) {
-                      el.src = '/aurtistic-icon.png';
-                    }
-                  }}
-                />
-                <span className="font-black text-xs text-[#581c87] dark:bg-gradient-to-r dark:from-[#9D4EDD] dark:via-[#C77DFF] dark:to-[#FFCC00] dark:bg-clip-text dark:text-transparent tracking-tight">
-                  Aurtistic
-                </span>
-              </div>
-
-              <a
-                href="https://hublabdiv.com.br"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="ml-1 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[10px] font-extrabold uppercase tracking-wider border border-border-subtle bg-app text-fg-secondary hover:text-[#FFCC00] hover:border-[#FFCC00]/50 hover:bg-surface hover:shadow-[0_0_12px_rgba(255,204,0,0.35)] transition-all shadow-xs cursor-pointer"
-                title="Conferir portal institucional do HUB LabDiv"
-              >
-                <span>Conferir o HUB</span>
-                <span className="material-symbols-outlined text-[12px]">open_in_new</span>
-              </a>
-            </div>
-          )}
         </div>
       )}
 
-      {/* Faixa 2: Card Fixo Idêntico (oculto no editor do Studio) */}
+      {/* Faixa 2: Seletor de Organização (esquerda) + Parceria HUB × Aurtistic (direita em sm+; acima em telas pequenas) */}
       {!isStudioEditorFull && (
-      <div data-tour="org-view-mode" className="relative shrink-0 flex flex-wrap items-center justify-between gap-4 bg-surface border border-border-subtle rounded-2xl p-4 shadow-lg z-20">
-        <div className="flex items-center gap-3.5 min-w-0">
+      <div
+        data-tour="org-view-mode"
+        className="backdrop-card relative shrink-0 w-full flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 z-20"
+      >
+        <div className="flex items-center justify-center sm:justify-start gap-3.5 min-w-0">
           <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[var(--accent-primary)]/10 border border-[var(--accent-primary)]/30 overflow-hidden p-1.5 shadow-inner">
             {isPersonalStudioActive ? (
               userAvatarUrl ? (
@@ -535,12 +483,71 @@ export function LabDivWorkspaceClient({
           </div>
         </div>
 
-        {/* Botão constante no canto direito na mesma altura e tom de Pedir Boost */}
-        {!isEmbed && isOrgAdmin && !isPersonalStudioActive && (
+        {/* Parceria HUB LabDiv × Aurtistic: à direita em sm+; acima em telas pequenas via flex-col-reverse */}
+        {activeMacroView === 'studio' && !isPersonalStudio && !isPersonalStudioActive && (
+          <div
+            className="sm:ml-auto flex items-center flex-wrap justify-center gap-2 sm:gap-2.5 px-3 py-1.5 rounded-xl backdrop-card-inner border border-border-subtle transition-all animate-in fade-in duration-200 self-center shrink-0"
+            title="Integração Oficial de Ecossistema: HUB LabDiv × Aurtistic"
+          >
+            <div className="flex items-center gap-1.5">
+              <img
+                src="/icone-HUBLabDiv.svg"
+                alt="HUB LabDiv"
+                className="h-4.5 w-4.5 object-contain"
+                onError={(e) => {
+                  (e.currentTarget as HTMLImageElement).style.display = 'none';
+                }}
+              />
+              <span className="font-black text-xs text-fg tracking-tight">HUB</span>
+              <span
+                className="font-black text-xs tracking-tight bg-clip-text text-transparent"
+                style={{
+                  backgroundImage: 'linear-gradient(90deg, #2563EB 0%, #EF4444 52%, #FFCC00 100%)',
+                  WebkitBackgroundClip: 'text',
+                }}
+              >
+                LabDiv
+              </span>
+            </div>
+
+            <span className="text-[11px] font-bold text-fg-muted opacity-60">×</span>
+
+            <div className="flex items-center gap-1.5">
+              <img
+                src="/icons/icon-purple-gold.png"
+                alt="Aurtistic"
+                className="h-4 w-4 object-contain rounded-xs"
+                onError={(e) => {
+                  const el = e.currentTarget as HTMLImageElement;
+                  if (!el.src.includes('aurtistic-icon.png')) {
+                    el.src = '/aurtistic-icon.png';
+                  }
+                }}
+              />
+              <span className="font-black text-xs text-[#581c87] dark:bg-gradient-to-r dark:from-[#9D4EDD] dark:via-[#C77DFF] dark:to-[#FFCC00] dark:bg-clip-text dark:text-transparent tracking-tight">
+                Aurtistic
+              </span>
+            </div>
+
+            <a
+              href="https://hublabdiv.com.br"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="ml-0.5 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[10px] font-extrabold uppercase tracking-wider whitespace-nowrap border border-border-subtle bg-app/90 text-fg-secondary hover:text-[#FFCC00] hover:border-[#FFCC00]/50 hover:bg-surface hover:shadow-[0_0_12px_rgba(255,204,0,0.35)] transition-all shadow-xs cursor-pointer"
+              title="Conferir portal institucional do HUB LabDiv"
+            >
+              <span>Conferir o HUB</span>
+              <span className="material-symbols-outlined text-[12px]">open_in_new</span>
+            </a>
+          </div>
+        )}
+
+        {/* Botão Credenciamento apenas na visão de Organizações (removido do Studio) */}
+        {!isEmbed && isOrgAdmin && !isPersonalStudioActive && activeMacroView !== 'studio' && (
           <button
             type="button"
             onClick={() => setIsAdminModalOpen(true)}
-            className="flex items-center gap-1.5 rounded-xl border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/10 px-3.5 py-2 text-xs font-bold text-[var(--accent-primary)] hover:bg-[var(--accent-primary)]/20 transition-colors cursor-pointer shadow-sm"
+            className="sm:ml-auto flex items-center gap-1.5 rounded-xl border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/10 px-3.5 py-2 text-xs font-bold text-[var(--accent-primary)] hover:bg-[var(--accent-primary)]/20 transition-colors cursor-pointer shadow-sm"
           >
             <span className="material-symbols-outlined text-[16px]">shield_person</span>
             <span>Credenciamento</span>
@@ -550,14 +557,20 @@ export function LabDivWorkspaceClient({
       )}
 
       {activeMacroView === 'studio' ? (
-        <OrganizationPostStudio
+        <AurtisticStudioAdapterProvider
           key={isPersonalStudio ? 'personal' : currentOrg?.id}
-          organizationId={isPersonalStudio ? null : currentOrg.id}
           orgSlug={isPersonalStudio ? 'personal' : currentOrg.slug}
-          scope={isPersonalStudio ? 'personal' : 'org'}
           userId={isPersonalStudio ? currentUserId : undefined}
-          onStageChange={setStudioStage}
-        />
+          brandConfig={isPersonalStudio ? null : currentOrg.brand_config}
+        >
+          <OrganizationPostStudio
+            organizationId={isPersonalStudio ? null : currentOrg.id}
+            orgSlug={isPersonalStudio ? 'personal' : currentOrg.slug}
+            scope={isPersonalStudio ? 'personal' : 'org'}
+            userId={isPersonalStudio ? currentUserId : undefined}
+            onStageChange={setStudioStage}
+          />
+        </AurtisticStudioAdapterProvider>
       ) : (
       <div className="space-y-6">
       {/* Bento Grid Operacional (Nível 1 - 8px Grid) + Navigation Bar M3 (Seleção Única - 5 Módulos) */}

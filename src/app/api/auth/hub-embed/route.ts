@@ -6,6 +6,10 @@ import { createClient as createAdminClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
 import { verifyHubSsoTicket } from '@/lib/hub-sso';
 import { ensureEcosystemOrganizationsSeeded } from '@/app/(dashboard)/organizacoes/actions';
+import {
+  mapHubInitiativeToAurtisticPalette,
+  type HubThemeSyncPayload,
+} from '@/lib/studio/union-contracts';
 
 const ORG_SLUG_TO_ID: Record<string, string> = {
   labdiv: '1ab41410-0000-4000-8000-000000000001',
@@ -327,29 +331,131 @@ export async function POST(request: Request) {
           .maybeSingle();
 
         if (!existingMember) {
-          const { error: insErr } = await dbClient.from('organization_members').insert({
+          const baseMemberPayload = {
             organization_id: grantedOrgId,
             user_id: userId,
             full_name: payload.fullName || cleanUser,
             email: ticketEmail,
             org_role: isHubAdmin ? 'admin' : 'member',
+          };
+          const { error: insErr } = await dbClient.from('organization_members').insert({
+            ...baseMemberPayload,
+            sso_synced: true,
           });
 
           if (insErr) {
-            try {
-              await dbClient.rpc('ensure_sso_member', {
-                p_org_id: grantedOrgId,
-                p_role: isHubAdmin ? 'admin' : 'member',
-              });
-            } catch {
-              // RPC opcional de contingência
+            const missingSsoSyncedCol =
+              insErr.message?.includes('sso_synced') || insErr.code === '42703' || insErr.code === 'PGRST204';
+            if (missingSsoSyncedCol) {
+              const { error: fallbackInsErr } = await dbClient
+                .from('organization_members')
+                .insert(baseMemberPayload);
+              if (fallbackInsErr) {
+                try {
+                  await dbClient.rpc('ensure_sso_member', {
+                    p_org_id: grantedOrgId,
+                    p_role: isHubAdmin ? 'admin' : 'member',
+                  });
+                } catch {
+                  // RPC opcional de contingência
+                }
+              }
+            } else {
+              try {
+                await dbClient.rpc('ensure_sso_member', {
+                  p_org_id: grantedOrgId,
+                  p_role: isHubAdmin ? 'admin' : 'member',
+                });
+              } catch {
+                // RPC opcional de contingência
+              }
             }
           }
         }
       }
-      // NOTA DE BLINDAGEM: Remoção destrutiva no login eliminada para proteger membros
-      // recém-ingressados via código de convite e criadores. A remoção é feita deterministicamente
-      // via ação administrativa na Matriz de Credenciamento.
+
+      // Reconciliação determinística: remove somente vínculos sso_synced = true que não constam mais no ticket
+      if (Array.isArray(payload.organizations) && !isHubAdmin) {
+        const grantedOrgIds = new Set(
+          orgsToGrant.map((slug) => ORG_SLUG_TO_ID[slug]).filter(Boolean)
+        );
+        try {
+          const { data: syncedRows, error: syncedErr } = await dbClient
+            .from('organization_members')
+            .select('id, organization_id, org_role')
+            .eq('user_id', userId)
+            .eq('sso_synced', true);
+
+          if (!syncedErr && Array.isArray(syncedRows) && syncedRows.length > 0) {
+            const candidateOrgIds = Array.from(
+              new Set(syncedRows.map((r) => String(r.organization_id || '')).filter(Boolean))
+            );
+            const ownerOrgIds = new Set<string>();
+            if (candidateOrgIds.length > 0) {
+              const { data: orgOwners } = await dbClient
+                .from('organizations')
+                .select('id, owner_user_id')
+                .in('id', candidateOrgIds);
+              for (const orgRow of orgOwners || []) {
+                if (String(orgRow.owner_user_id || '') === String(userId)) {
+                  ownerOrgIds.add(String(orgRow.id));
+                }
+              }
+            }
+
+            const staleIds = syncedRows
+              .filter((r) => {
+                const orgId = String(r.organization_id || '');
+                const role = String(r.org_role || '').toLowerCase();
+                if (role === 'owner' || ownerOrgIds.has(orgId)) return false;
+                return !grantedOrgIds.has(orgId);
+              })
+              .map((r) => r.id);
+            if (staleIds.length > 0) {
+              await dbClient.from('organization_members').delete().in('id', staleIds);
+            }
+          }
+        } catch {
+          // Coluna sso_synced pode ainda não existir antes da Migration 22
+        }
+      }
+
+      // Herança automática de tema HUB -> Aurtistic (respeita theme_origin = 'aurtistic_custom')
+      const rawHubTheme = body.hubTheme as Partial<HubThemeSyncPayload> | undefined;
+      if (rawHubTheme && typeof rawHubTheme === 'object' && (rawHubTheme.initiativeTheme || rawHubTheme.colorMode)) {
+        try {
+          const { data: profileData } = await dbClient
+            .from('user_profiles')
+            .select('features_config')
+            .eq('id', userId)
+            .maybeSingle();
+
+          const currentFeaturesConfig =
+            profileData?.features_config && typeof profileData.features_config === 'object'
+              ? (profileData.features_config as Record<string, unknown>)
+              : {};
+
+          if (currentFeaturesConfig.theme_origin !== 'aurtistic_custom') {
+            const safeColorMode = rawHubTheme.colorMode === 'dark' ? 'dark' : 'light';
+            const mappedPalette = mapHubInitiativeToAurtisticPalette(rawHubTheme.initiativeTheme);
+            const nextFeaturesConfig = {
+              ...currentFeaturesConfig,
+              theme: {
+                mode: safeColorMode,
+                palette: mappedPalette,
+                updated_at: new Date().toISOString(),
+              },
+              theme_origin: 'hub_inherited' as const,
+            };
+            await dbClient
+              .from('user_profiles')
+              .update({ features_config: nextFeaturesConfig })
+              .eq('id', userId);
+          }
+        } catch {
+          // Sincronização de tema é melhor esforço e não bloqueia SSO
+        }
+      }
     }
 
     const targetOrgId = ORG_SLUG_TO_ID[orgSlug];

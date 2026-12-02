@@ -58,3 +58,13 @@ next-env.d.ts
 desktop/node_modules/
 desktop/dist/
 desktop/release/
+
+# local seeds & legacy assets (never commit to git or ship in /public)
+/public/ShowDeFisica-2025/
+/local-seeds/*
+!/local-seeds/README.md
+
+.projectmem/events.jsonl
+.projectmem/watch.pid
+.projectmem/watch.log
+.projectmem/structure.json

@@ -572,7 +572,7 @@ export function TeamProgressPanel({
                       return (
                         <div
                           key={t.id}
-                          className="org-card p-2.5 rounded-lg bg-surface border border-border-subtle flex flex-col justify-between gap-2"
+                          className="backdrop-card-inner p-2.5 rounded-lg border border-border-subtle flex flex-col justify-between gap-2"
                         >
                           <div className="space-y-0.5">
                             <span className="text-[10px] text-fg-muted block">

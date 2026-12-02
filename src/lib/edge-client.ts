@@ -643,6 +643,7 @@ export async function uploadTenantFileChunked(input: {
   ensureFreshTicket?: (force?: boolean) => Promise<string>;
   serverUrl?: string;
   overwrite?: boolean;
+  maxChunkSizeBytes?: number;
   resumeUploadId?: string;
   signal?: AbortSignal;
   onSessionCreated?: (uploadId: string) => void;
@@ -659,7 +660,11 @@ export async function uploadTenantFileChunked(input: {
   };
 
   let uploadId = input.resumeUploadId || '';
-  let chunkSize = selectAdaptiveChunkSize(base);
+  const adaptiveSize = selectAdaptiveChunkSize(base);
+  let chunkSize =
+    typeof input.maxChunkSizeBytes === 'number' && input.maxChunkSizeBytes > 0
+      ? Math.min(adaptiveSize, input.maxChunkSizeBytes)
+      : adaptiveSize;
   let totalChunks = input.file.size === 0 ? 1 : Math.ceil(input.file.size / chunkSize);
   let uploadedSet = new Set<number>();
 

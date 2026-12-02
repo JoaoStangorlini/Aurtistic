@@ -249,7 +249,7 @@ for (const doc of expectedReadmes) {
 }
 
 // Auditoria de cabeçalho AGPLv3 em 100% dos arquivos de código
-const codeTargets = ['src', 'servidor', 'supabase', 'tests', 'scripts'];
+const codeTargets = ['src', 'packages/studio-core/src', 'servidor', 'supabase', 'tests', 'scripts'];
 let allCodeFiles = [];
 for (const t of codeTargets) {
   walkFiles(t, ['.ts', '.tsx', '.css', '.js', '.sh', '.sql', '.mjs', '.py'], allCodeFiles);

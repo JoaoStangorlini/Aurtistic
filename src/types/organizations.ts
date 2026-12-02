@@ -15,6 +15,36 @@ export interface AgendaItem {
   attached_note_path?: string | null;
 }
 
+export interface OrganizationRole {
+  id: string;
+  organization_id: string;
+  slug: string;
+  name: string;
+  description?: string | null;
+  color: string;
+  hierarchy_level: number;
+  can_manage_hierarchy: boolean;
+  can_view_all_drafts: boolean;
+  can_approve_ideas: boolean;
+  can_approve_scripts: boolean;
+  can_approve_posts: boolean;
+  can_merge_branches: boolean;
+  can_delete_any_branch: boolean;
+  can_direct_edit_main: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OrganizationOwnershipAudit {
+  id: string;
+  organization_id: string;
+  previous_owner_user_id?: string | null;
+  new_owner_user_id?: string | null;
+  transferred_by?: string | null;
+  reason?: string | null;
+  created_at: string;
+}
+
 export interface Organization {
   id: string;
   slug: string;
@@ -29,6 +59,10 @@ export interface Organization {
   storage_boost_until?: string | null;
   storage_policy: 'admin_or_permitted' | 'open_to_members';
   brand_config?: Record<string, unknown> | null;
+  owner_user_id?: string | null;
+  ownership_transferred_at?: string | null;
+  require_idea_approval?: boolean;
+  created_by?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -39,6 +73,7 @@ export interface OrganizationSubteam {
   name: string;
   description?: string | null;
   color: string;
+  lead_member_id?: string | null;
   created_at: string;
 }
 
@@ -50,6 +85,9 @@ export interface OrganizationMember {
   email?: string | null;
   avatar_url?: string | null;
   org_role: OrgRole;
+  role_id?: string | null;
+  role?: OrganizationRole | null;
+  custom_title?: string | null;
   subteam_id?: string | null;
   subteam?: OrganizationSubteam | null;
   can_upload_org_vault: boolean;

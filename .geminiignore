@@ -36,3 +36,36 @@ scratch_test/
 Notion/
 Tarefas/
 *.keystore
+
+# Índices locais do Tokless e pastas pesadas não-web
+.codegraph/
+.projectmem/
+*.db
+*.db-shm
+*.db-wal
+desktop/
+data/
+local-seeds/
+stitch_hub_labd*/
+
+# Índices locais do Tokless e pastas pesadas não-web
+.codegraph/
+.projectmem/
+*.db
+*.db-shm
+*.db-wal
+desktop/
+data/
+local-seeds/
+stitch_hub_labd*/
+
+# Índices locais do Tokless e pastas pesadas não-web
+.codegraph/
+.projectmem/
+*.db
+*.db-shm
+*.db-wal
+desktop/
+data/
+local-seeds/
+stitch_hub_labd*/

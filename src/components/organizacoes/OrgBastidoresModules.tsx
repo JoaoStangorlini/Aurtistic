@@ -331,7 +331,7 @@ export function OrgLiveStageModerationPanel({ orgSlug }: { orgSlug: string }) {
 
   return (
     <div className="space-y-5">
-      <div className={`p-4 border flex flex-wrap items-center justify-between gap-4 ${isShow ? 'neon-border-green bg-black rounded-none' : 'rounded-xl border-emerald-500/30 bg-surface'}`}>
+      <div className={`p-4 flex flex-wrap items-center justify-between gap-4 ${isShow ? 'neon-border-green bg-black border rounded-none' : 'backdrop-card border-b border-border-subtle'}`}>
         <div>
           <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-emerald-400">
             CONTROLE DE PALCO & TELÃO AO VIVO

@@ -7,6 +7,11 @@ import { createClient } from '@/utils/supabase/client';
 import { useRouter, usePathname } from 'next/navigation';
 import { logoutAurtistic } from '@/app/(dashboard)/aurtistic/actions';
 import { clearAllUserClientCaches } from '@/lib/client-cache-cleanup';
+import {
+  wipeAllStudioLocalRecovery,
+  wipeUserStudioLocalRecovery,
+} from '@/lib/studio/studio-local-recovery';
+import { flushUserDraftsToCloudBeforeLogout } from '@/lib/studio/studio-idb';
 import { Capacitor } from '@capacitor/core';
 import { Browser } from '@capacitor/browser';
 import { useTheme } from '@/components/theme/ThemeProvider';
@@ -21,12 +26,26 @@ import {
   shouldShowNavbarDownloadButton,
   type DetectedOsPlatform,
 } from '@/lib/native-bridge';
+import {
+  getAdminPanelAccessAction,
+  type AdminPanelAccessSummary,
+} from '@/app/(dashboard)/admin/actions';
+
+function sanitizeNavbarAvatarUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const v = raw.trim();
+  if (!v) return null;
+  if (/^https:\/\//i.test(v) || /^http:\/\/localhost/i.test(v) || /^data:image\//i.test(v)) return v;
+  if (v.startsWith('/') && !v.startsWith('//')) return v;
+  return null;
+}
 
 export default function AurtisticNavbar() {
   const { resolvedMode, paletteDef, isStudioActive } = useTheme();
   const { startTour } = useCoachMarks();
   const [user, setUser] = useState<any>(null);
   const [profile, setProfile] = useState<any>(null);
+  const [avatarFallbackIdx, setAvatarFallbackIdx] = useState(0);
   const [loading, setLoading] = useState(true);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isSpotlightOpen, setIsSpotlightOpen] = useState(false);
@@ -37,7 +56,13 @@ export default function AurtisticNavbar() {
   const [isMobileIdentityOpen, setIsMobileIdentityOpen] = useState(false);
   const identityDropdownRef = useRef<HTMLDivElement>(null);
   const [modulesConfig, setModulesConfig] = useState<ModulesConfig>(getInitialModulesConfig);
+  const [adminAccess, setAdminAccess] = useState<AdminPanelAccessSummary>({
+    hasAccess: false,
+    isGlobalAdmin: false,
+    adminOrgCount: 0,
+  });
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const activeUserIdRef = useRef<string | null>(null);
   const router = useRouter();
   const pathname = usePathname();
   const [supabase] = useState(() => createClient());
@@ -64,15 +89,41 @@ export default function AurtisticNavbar() {
   }, [user, supabase]);
 
   useEffect(() => {
+    let cancelled = false;
+    if (!user?.id) {
+      setAdminAccess({ hasAccess: false, isGlobalAdmin: false, adminOrgCount: 0 });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    getAdminPanelAccessAction()
+      .then((res) => {
+        if (!cancelled) setAdminAccess(res);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAdminAccess({ hasAccess: false, isGlobalAdmin: false, adminOrgCount: 0 });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
+
+  useEffect(() => {
     const initAuth = async () => {
       try {
         const { data: sessionData } = await supabase.auth.getSession();
         if (sessionData?.session?.user) {
+          activeUserIdRef.current = sessionData.session.user.id;
           setUser(sessionData.session.user);
         } else {
           const { getProfileFromCache } = await import('@/lib/offlineSync');
           const cached = await getProfileFromCache();
           if (cached) {
+            activeUserIdRef.current = cached.id;
             setUser({ id: cached.id, user_metadata: cached });
             setProfile(cached);
           }
@@ -88,16 +139,26 @@ export default function AurtisticNavbar() {
 
     supabase.auth.getUser().then(({ data }) => {
       if (data?.user) {
+        activeUserIdRef.current = data.user.id;
         setUser(data.user);
       }
     }).catch(() => {});
 
     const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
       if (session?.user) {
+        const nextUserId = session.user.id;
+        if (activeUserIdRef.current && activeUserIdRef.current !== nextUserId) {
+          void flushUserDraftsToCloudBeforeLogout(activeUserIdRef.current);
+          void wipeUserStudioLocalRecovery(activeUserIdRef.current);
+        }
+        activeUserIdRef.current = nextUserId;
         setUser(session.user);
       } else if (event === 'SIGNED_OUT') {
+        void flushUserDraftsToCloudBeforeLogout(activeUserIdRef.current);
+        activeUserIdRef.current = null;
         setUser(null);
         setProfile(null);
+        void wipeAllStudioLocalRecovery();
         void clearAllUserClientCaches();
       }
       setLoading(false);
@@ -138,10 +199,14 @@ export default function AurtisticNavbar() {
 
   const handleLogout = async () => {
     try {
+      await flushUserDraftsToCloudBeforeLogout(activeUserIdRef.current);
+      activeUserIdRef.current = null;
+      await wipeAllStudioLocalRecovery();
       await clearAllUserClientCaches();
       await logoutAurtistic();
     } catch (e) {
       console.error(e);
+      await wipeAllStudioLocalRecovery();
       await clearAllUserClientCaches();
       await supabase.auth.signOut();
       router.push('/login');
@@ -161,6 +226,26 @@ export default function AurtisticNavbar() {
   };
 
   const displayName = profile?.display_name || user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'Usuário';
+
+  const avatarCandidates = Array.from(
+    new Set(
+      [
+        sanitizeNavbarAvatarUrl(profile?.avatar_url),
+        sanitizeNavbarAvatarUrl(user?.user_metadata?.avatar_url),
+        sanitizeNavbarAvatarUrl(user?.user_metadata?.picture),
+        sanitizeNavbarAvatarUrl(profile?.features_config?.hub_connection?.hub_avatar_url),
+        user?.id === 'f2f1e6c9-a178-433f-9d87-37d6ce7ec94e' &&
+        profile?.features_config?.advanced_settings?.sync_curriculum_photo !== false
+          ? '/perfil.jpeg'
+          : null,
+      ].filter((u): u is string => Boolean(u))
+    )
+  );
+  const avatarCandidatesKey = avatarCandidates.join('|');
+  useEffect(() => {
+    setAvatarFallbackIdx(0);
+  }, [avatarCandidatesKey]);
+  const activeAvatarUrl = avatarCandidates[avatarFallbackIdx] ?? null;
 
   const customLabels = profile?.features_config?.labels || {};
   const customLinks = profile?.features_config?.custom_links || {};
@@ -245,8 +330,8 @@ export default function AurtisticNavbar() {
         <div className="flex justify-between items-center px-4 md:px-8 py-2 w-full gap-4">
         
         {/* Left: Themed Chameleon Logo */}
-        <div className="flex justify-start items-center gap-2">
-          <ThemedAurtisticLogo size="md" showTagline={false} linkToHome={true} />
+        <div className="flex justify-start items-center gap-2 shrink-0">
+          <ThemedAurtisticLogo size="lg" showTagline={false} linkToHome={true} />
         </div>
 
 
@@ -434,14 +519,13 @@ export default function AurtisticNavbar() {
                 className="flex items-center gap-2 pl-1 pr-3 py-1.5 rounded-full border border-border-subtle bg-surface hover:border-[var(--accent-primary)] hover:bg-[var(--accent-primary)]/10 transition-colors cursor-pointer shrink-0"
               >
                 <div className="w-7 h-7 rounded-full overflow-hidden bg-surface-hover flex items-center justify-center border border-[var(--accent-secondary)] shrink-0">
-                  {profile?.avatar_url || user?.user_metadata?.avatar_url || profile?.features_config?.hub_connection?.hub_avatar_url ? (
+                  {activeAvatarUrl ? (
                     <img
-                      src={profile?.avatar_url || user?.user_metadata?.avatar_url || profile?.features_config?.hub_connection?.hub_avatar_url}
-                      alt="Profile"
+                      src={activeAvatarUrl}
+                      alt={displayName}
+                      onError={() => setAvatarFallbackIdx((idx) => idx + 1)}
                       className="w-full h-full object-cover"
                     />
-                  ) : user?.id === 'f2f1e6c9-a178-433f-9d87-37d6ce7ec94e' && profile?.features_config?.advanced_settings?.sync_curriculum_photo !== false ? (
-                    <img src="/perfil.jpeg" alt="Profile" className="w-full h-full object-cover" />
                   ) : (
                     <span className="material-symbols-outlined text-[16px] text-fg">person</span>
                   )}
@@ -471,6 +555,24 @@ export default function AurtisticNavbar() {
                       <span className="material-symbols-outlined text-[18px]">folder_special</span>
                       <span>Meus Arquivos</span>
                     </Link>
+
+                    {adminAccess.hasAccess && (
+                      <Link
+                        href="/admin"
+                        onClick={() => setIsSettingsOpen(false)}
+                        className="w-full text-left px-4 py-2 text-xs text-[var(--accent-primary-text)] hover:bg-surface-hover transition-colors flex items-center justify-between gap-2 font-bold"
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <span className="material-symbols-outlined text-[18px]">admin_panel_settings</span>
+                          <span className="truncate">Painel Administrativo</span>
+                        </span>
+                        {adminAccess.isGlobalAdmin && (
+                          <span className="px-1.5 py-0.5 rounded bg-accent-primary/15 text-[10px] font-bold uppercase shrink-0">
+                            Global
+                          </span>
+                        )}
+                      </Link>
+                    )}
 
                     <button
                       type="button"

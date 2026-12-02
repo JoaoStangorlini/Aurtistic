@@ -3,6 +3,8 @@ import type { Metadata } from "next";
 import { Open_Sans, JetBrains_Mono, Orbitron, Space_Grotesk } from "next/font/google";
 import { cookies } from "next/headers";
 import Navbar from "@/components/Navbar";
+import { LazyMotion, domAnimation } from "framer-motion";
+import { GlobalButtonEffects } from "@/components/motion/GlobalButtonEffects";
 
 import "./globals.css";
 
@@ -187,6 +189,7 @@ export default async function RootLayout({
       </head>
       <body className="h-full bg-app flex flex-col overflow-hidden text-fg max-w-[100vw]">
         <ThemeProvider initialTheme={initialTheme}>
+          <LazyMotion features={domAnimation}>
           <GlobalOrgThemeBackdrop />
           <CoachMarksProvider>
             <SelfCareAlarmProvider>
@@ -199,6 +202,7 @@ export default async function RootLayout({
                   initialVaultTicket={initialVaultTicket}
                   serverUrl={serverUrl}
                 >
+                  <GlobalButtonEffects />
                   <ThemedTopLoader />
                   <Suspense fallback={null}>
                     <GlobalHighlighter />
@@ -219,6 +223,7 @@ export default async function RootLayout({
               </AurtisticMediaProvider>
             </SelfCareAlarmProvider>
           </CoachMarksProvider>
+          </LazyMotion>
         </ThemeProvider>
       </body>
     </html>

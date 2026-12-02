@@ -1,18 +1,20 @@
 // Este programa é um software livre (Licença AGPLv3)
-import { ASPECT_DIMENSIONS, type AspectRatioKey, type StudioLayer, type StudioSlide } from './types';
+import { type AspectRatioKey, type StudioCanvasFormatMeta, type StudioLayer, type StudioSlide } from './types';
+import { resolveCanvasDimensions } from '../../../lib/studio/canvas-formats';
 import type { useOrganizationBrand } from '../OrganizationBrandProvider';
 
 export function computeInitialTextBoxHeight(
   text: string,
   fontSize: number,
   lineHeight: number,
-  aspect: AspectRatioKey
+  aspect: AspectRatioKey,
+  formatMeta?: StudioCanvasFormatMeta | null
 ): number {
-  const dims = ASPECT_DIMENSIONS[aspect] || ASPECT_DIMENSIONS['1:1'];
+  const dims = resolveCanvasDimensions(aspect, formatMeta);
   const lines = Math.max(1, String(text || '').split('\n').length);
   const contentPx = lines * fontSize * (lineHeight || 1.2);
   const padPx = Math.max(18, fontSize * 0.42);
-  return Math.min(0.45, Math.max(0.055, Number(((contentPx + padPx) / dims.height).toFixed(3))));
+  return Math.min(0.45, Math.max(0.055, Number(((contentPx + padPx) / dims.editHeight).toFixed(3))));
 }
 
 export function createDefaultSlide(

@@ -44,6 +44,7 @@ console.log('=== Iniciando Suíte de Testes da Onda 3 (Studio Profissional) ===\
 
 const tsLoader = loadTsModule([
   'src/components/organizacoes/studio/types.ts',
+  'src/lib/studio/canvas-formats.ts',
   'src/components/organizacoes/studio/studio-helpers.ts',
   'src/lib/org-brand-tokens.ts',
   'src/lib/studio/studio-idb.ts',

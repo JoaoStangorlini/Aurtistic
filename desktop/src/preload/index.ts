@@ -26,6 +26,14 @@ contextBridge.exposeInMainWorld('aurtisticDesktop', {
   syncAlarms: (payload: unknown) => ipcRenderer.invoke('aurtistic:syncAlarms', payload),
   scheduleTaskNotifications: (payload: unknown) =>
     ipcRenderer.invoke('aurtistic:scheduleTaskNotifications', payload),
+  printLatexPdf: (input?: { filename?: string }) =>
+    ipcRenderer.invoke('aurtistic:printLatexPdf', input),
+  checkFfmpegAvailable: () => ipcRenderer.invoke('aurtistic:checkFfmpegAvailable'),
+  selectVideoMediaFiles: () => ipcRenderer.invoke('aurtistic:selectVideoMediaFiles'),
+  stageTempMedia: (input: { filename: string; bytes: Uint8Array; mimeType: string }) =>
+    ipcRenderer.invoke('aurtistic:stageTempMedia', input),
+  exportVideoFfmpeg: (input: unknown) =>
+    ipcRenderer.invoke('aurtistic:exportVideoFfmpeg', input),
   onTriggerEyeRest: (cb: () => void) => {
     ipcRenderer.on('aurtistic:trigger-eye-rest', cb);
     return () => ipcRenderer.removeListener('aurtistic:trigger-eye-rest', cb);

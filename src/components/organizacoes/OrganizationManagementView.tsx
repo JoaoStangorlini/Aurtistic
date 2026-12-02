@@ -123,7 +123,7 @@ export function OrganizationManagementView({
   return (
     <div className="w-full flex flex-col space-y-6 pt-4 animate-in fade-in duration-300">
       {/* Topo do Módulo de Gestão */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-surface border border-border-subtle rounded-2xl p-6 shadow-xl">
+      <div className="org-card flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-border-subtle pb-6">
         <div className="flex items-center gap-4">
           <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-teal-500/10 border border-teal-500/30 text-teal-400 font-black text-2xl shadow-inner">
             🏛️
@@ -176,7 +176,7 @@ export function OrganizationManagementView({
 
       {/* Card Visual de Convite / Código de Entrada da Equipe (Apenas Admins) */}
       {isOrgAdmin && (
-        <div className="bg-surface border border-teal-500/30 rounded-2xl p-5 shadow-lg flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="org-card border-b border-border-subtle pb-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-500/10 text-teal-400 border border-teal-500/20">
               <span className="material-symbols-outlined text-[20px]">share</span>
@@ -268,7 +268,7 @@ export function OrganizationManagementView({
       />
 
       {/* Seção de Reuniões, When2Meet e Transcrição Híbrida */}
-      <div className="bg-surface border border-border-subtle rounded-2xl p-6 shadow-xl space-y-4">
+      <div className="org-card border-b border-border-subtle pb-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-3">
           <div className="flex items-center gap-2">
             <span className="material-symbols-outlined text-[20px] text-teal-400">calendar_month</span>

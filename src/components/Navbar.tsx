@@ -67,7 +67,7 @@ export default function Navbar({
 
   const PRIVATE_PREFIXES = [
     '/galeria', '/curriculo', '/portfolio', '/resumo', '/labdiv',
-    '/organizacoes', '/servidor', '/studio', '/configuracoes-avancadas',
+    '/organizacoes', '/servidor', '/studio', '/admin', '/configuracoes-avancadas',
     '/configurar-notificacoes', '/configurar-widget', '/exportar-importar',
     '/relatar-bug', '/aurtistic', '/auth',
   ];

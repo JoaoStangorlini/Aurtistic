@@ -522,6 +522,43 @@ export function UserVaultWorkspace({
     return map;
   }, [indexedFiles]);
 
+  // Lista de caminhos publicados permanentemente em CC BY 4.0 no HUB LabDiv
+  const [publishedCcPaths, setPublishedCcPaths] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const { createClient } = await import('@/utils/supabase/client');
+        const supabase = createClient();
+        const { data } = await supabase
+          .from('hub_cc_published_assets')
+          .select('source_rel_path')
+          .eq('status', 'published_cc');
+        if (!cancelled && Array.isArray(data)) {
+          setPublishedCcPaths(
+            new Set(data.map((r) => String((r as { source_rel_path?: string }).source_rel_path || '')).filter(Boolean))
+          );
+        }
+      } catch {
+        // Tabela pode ainda não estar disponível antes da Migration 22
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedOrgId]);
+
+  const isFilePublishedInHubCc = useCallback(
+    (relativePath: string) => {
+      if (publishedCcPaths.has(relativePath)) return true;
+      const row = indexedMap.get(relativePath) as
+        | (UserFileIndexRow & { ecosystem_links?: { hub_cc_published?: boolean } })
+        | undefined;
+      return Boolean(row?.ecosystem_links?.hub_cc_published);
+    },
+    [publishedCcPaths, indexedMap]
+  );
+
   // Fallback para o Modo Fotos (Timeline) estritamente isolado por escopo (+ fotos via atalhos)
   const fallbackTimelineItems = useMemo(() => {
     const list: GalleryTimelineItem[] = [];
@@ -741,6 +778,7 @@ export function UserVaultWorkspace({
     title: '',
     onConfirm: () => {},
   });
+  const [ccActionWarning, setCcActionWarning] = useState<{ fileName: string; count: number } | null>(null);
 
   // Lixeira (.trash)
   const [trashItems, setTrashItems] = useState<EdgeTrashItem[]>([]);
@@ -2133,15 +2171,20 @@ export function UserVaultWorkspace({
   };
 
   const handleRenameEntry = (entry: EdgeVaultEntry) => {
+    const isCc = entry.kind !== 'folder' && isFilePublishedInHubCc(entry.relativePath);
+    setCcActionWarning(isCc ? { fileName: entry.name, count: 1 } : null);
     setActionDialog({
       isOpen: true,
       mode: 'prompt',
       icon: 'drive_file_rename_outline',
       title: `Renomear ${entry.kind === 'folder' ? 'Pasta' : 'Arquivo'}`,
-      description: `Digite o novo nome para "${entry.name}".`,
+      description: isCc
+        ? `Digite o novo nome para "${entry.name}". Aviso CC BY 4.0: este arquivo integra uma publicação permanente no HUB LabDiv; renomeá-lo altera apenas o seu Cofre.`
+        : `Digite o novo nome para "${entry.name}".`,
       defaultValue: entry.name,
       confirmLabel: 'Salvar Novo Nome',
       onConfirm: (newName) => {
+        setCcActionWarning(null);
         setActionDialog((prev) => ({ ...prev, isOpen: false }));
         if (newName && newName.trim() && newName.trim() !== entry.name) {
           void executeRenameEntry(entry, newName.trim());
@@ -2194,6 +2237,7 @@ export function UserVaultWorkspace({
 
   const handleDeleteEntry = (entry: EdgeVaultEntry) => {
     if (entry.isShortcut) {
+      setCcActionWarning(null);
       setActionDialog({
         isOpen: true,
         mode: 'danger',
@@ -2202,20 +2246,26 @@ export function UserVaultWorkspace({
         description: `Deseja remover apenas o atalho "${entry.name}"? A pasta original e todos os arquivos originais permanecerão intactos.`,
         confirmLabel: 'Remover Atalho',
         onConfirm: () => {
+          setCcActionWarning(null);
           setActionDialog((prev) => ({ ...prev, isOpen: false }));
           void executeDeleteEntry(entry);
         },
       });
       return;
     }
+    const isCc = entry.kind !== 'folder' && isFilePublishedInHubCc(entry.relativePath);
+    setCcActionWarning(isCc ? { fileName: entry.name, count: 1 } : null);
     setActionDialog({
       isOpen: true,
       mode: 'danger',
       icon: 'delete',
       title: 'Mover para a Lixeira?',
-      description: `Tem certeza que deseja mover "${entry.name}" para a Lixeira? Os itens poderão ser restaurados na aba Lixeira.`,
+      description: isCc
+        ? `Tem certeza que deseja mover "${entry.name}" para a Lixeira? Aviso CC BY 4.0: este arquivo integra uma publicação Creative Commons permanente no HUB LabDiv (excluir aqui muda apenas o seu Cofre).`
+        : `Tem certeza que deseja mover "${entry.name}" para a Lixeira? Os itens poderão ser restaurados na aba Lixeira.`,
       confirmLabel: 'Mover para Lixeira',
       onConfirm: () => {
+        setCcActionWarning(null);
         setActionDialog((prev) => ({ ...prev, isOpen: false }));
         void executeDeleteEntry(entry);
       },
@@ -2417,21 +2467,31 @@ export function UserVaultWorkspace({
   const handleBatchDelete = useCallback(() => {
     if (selectedPaths.size === 0) return;
     const count = selectedPaths.size;
+    const ccPaths = Array.from(selectedPaths).filter((p) => isFilePublishedInHubCc(p));
+    setCcActionWarning(
+      ccPaths.length > 0
+        ? { fileName: ccPaths[0].split('/').pop() || ccPaths[0], count: ccPaths.length }
+        : null
+    );
     setActionDialog({
       isOpen: true,
       mode: 'danger',
       icon: 'delete_sweep',
       title: 'Mover Itens Selecionados para a Lixeira?',
-      description: `Tem certeza que deseja mover ${count} item(ns) selecionado(s) para a Lixeira? Os arquivos e pastas poderão ser restaurados na aba Lixeira.`,
+      description:
+        ccPaths.length > 0
+          ? `Tem certeza que deseja mover ${count} item(ns) para a Lixeira? Aviso CC BY 4.0: ${ccPaths.length} arquivo(s) integra(m) publicação permanente no HUB LabDiv (alterar aqui muda apenas o seu Cofre).`
+          : `Tem certeza que deseja mover ${count} item(ns) selecionado(s) para a Lixeira? Os arquivos e pastas poderão ser restaurados na aba Lixeira.`,
       confirmLabel: `Mover ${count} item(ns) para Lixeira`,
       onConfirm: () => {
+        setCcActionWarning(null);
         setActionDialog((prev) => ({ ...prev, isOpen: false }));
         void executeBatchDelete();
       },
     });
-  }, [selectedPaths, executeBatchDelete]);
+  }, [selectedPaths, executeBatchDelete, isFilePublishedInHubCc]);
 
-  const handleMoveToPortfolio = useCallback(
+  const executeMoveToPortfolio = useCallback(
     async (entry: EdgeVaultEntry) => {
       const isAlreadyInPortfolio =
         entry.relativePath.toLowerCase() === 'portfolio' ||
@@ -2489,59 +2549,112 @@ export function UserVaultWorkspace({
     [activeTicket, currentFolder, loadDirectory, selectedOrgId, serverUrl]
   );
 
-  const handleBatchMoveToPortfolio = useCallback(async () => {
-    if (selectedPaths.size === 0) return;
-    const targets = Array.from(selectedPaths);
-    setSelectedPaths(new Set());
-
-    for (const relPath of targets) {
-      const fileEntry = files.find((f) => f.relativePath === relPath);
-      const name = fileEntry?.name || relPath.split('/').pop() || 'arquivo';
-      const isAlready =
-        relPath.toLowerCase() === 'portfolio' ||
-        relPath.toLowerCase().startsWith('portfolio/') ||
-        relPath.toLowerCase().startsWith('portifolio/');
-      const targetRel = isAlready ? relPath : `Portfolio/${name}`;
-
-      try {
-        if (!isAlready) {
-          const mutation = await renameOrMoveTenantEntryDirect({
-            oldPath: relPath,
-            newPath: targetRel,
-            ticket: activeTicket,
-            serverUrl,
-          });
-
-          void syncUserFileIndexAction({
-            mutation,
-            organizationId: selectedOrgId || undefined,
-          }).catch(() => {});
-        }
-
-        await updateFileEcosystemLinksAction({
-          relativePath: targetRel,
-          filename: name,
-          patch: {
-            showInPortfolio: true,
-            visibility: 'public',
+  const handleMoveToPortfolio = useCallback(
+    async (entry: EdgeVaultEntry) => {
+      if (isFilePublishedInHubCc(entry.relativePath)) {
+        setCcActionWarning({ fileName: entry.name, count: 1 });
+        setActionDialog({
+          isOpen: true,
+          mode: 'confirm',
+          icon: 'drive_file_move',
+          title: 'Mover Arquivo Publicado em CC BY 4.0?',
+          description: `"${entry.name}" integra uma publicação Creative Commons (CC BY 4.0) permanente no HUB LabDiv. Mover para o Portfólio altera apenas a organização do seu Cofre.`,
+          confirmLabel: 'Mover Mesmo Assim',
+          onConfirm: () => {
+            setCcActionWarning(null);
+            setActionDialog((prev) => ({ ...prev, isOpen: false }));
+            void executeMoveToPortfolio(entry);
           },
         });
-      } catch (err) {
-        console.warn(`[BatchMovePortfolio] Falha ao mover ${relPath}:`, err);
+        return;
+      }
+      await executeMoveToPortfolio(entry);
+    },
+    [executeMoveToPortfolio, isFilePublishedInHubCc]
+  );
+
+  const executeBatchMoveToPortfolio = useCallback(
+    async (targets: string[]) => {
+      if (targets.length === 0) return;
+      setSelectedPaths(new Set());
+
+      for (const relPath of targets) {
+        const fileEntry = files.find((f) => f.relativePath === relPath);
+        const name = fileEntry?.name || relPath.split('/').pop() || 'arquivo';
+        const isAlready =
+          relPath.toLowerCase() === 'portfolio' ||
+          relPath.toLowerCase().startsWith('portfolio/') ||
+          relPath.toLowerCase().startsWith('portifolio/');
+        const targetRel = isAlready ? relPath : `Portfolio/${name}`;
+
         try {
+          if (!isAlready) {
+            const mutation = await renameOrMoveTenantEntryDirect({
+              oldPath: relPath,
+              newPath: targetRel,
+              ticket: activeTicket,
+              serverUrl,
+            });
+
+            void syncUserFileIndexAction({
+              mutation,
+              organizationId: selectedOrgId || undefined,
+            }).catch(() => {});
+          }
+
           await updateFileEcosystemLinksAction({
-            relativePath: relPath,
+            relativePath: targetRel,
+            filename: name,
             patch: {
               showInPortfolio: true,
               visibility: 'public',
             },
           });
-        } catch {}
+        } catch (err) {
+          console.warn(`[BatchMovePortfolio] Falha ao mover ${relPath}:`, err);
+          try {
+            await updateFileEcosystemLinksAction({
+              relativePath: relPath,
+              patch: {
+                showInPortfolio: true,
+                visibility: 'public',
+              },
+            });
+          } catch {}
+        }
       }
-    }
 
-    await loadDirectory(currentFolder, activeTicket, true);
-  }, [selectedPaths, files, activeTicket, serverUrl, selectedOrgId, currentFolder, loadDirectory]);
+      await loadDirectory(currentFolder, activeTicket, true);
+    },
+    [files, activeTicket, serverUrl, selectedOrgId, currentFolder, loadDirectory]
+  );
+
+  const handleBatchMoveToPortfolio = useCallback(async () => {
+    if (selectedPaths.size === 0) return;
+    const targets = Array.from(selectedPaths);
+    const ccPaths = targets.filter((p) => isFilePublishedInHubCc(p));
+    if (ccPaths.length > 0) {
+      setCcActionWarning({
+        fileName: ccPaths[0].split('/').pop() || ccPaths[0],
+        count: ccPaths.length,
+      });
+      setActionDialog({
+        isOpen: true,
+        mode: 'confirm',
+        icon: 'drive_file_move',
+        title: 'Mover Arquivos Publicados em CC BY 4.0?',
+        description: `${ccPaths.length} arquivo(s) selecionado(s) integra(m) uma publicação Creative Commons (CC BY 4.0) permanente no HUB LabDiv. Mover altera apenas o seu Cofre.`,
+        confirmLabel: 'Mover Mesmo Assim',
+        onConfirm: () => {
+          setCcActionWarning(null);
+          setActionDialog((prev) => ({ ...prev, isOpen: false }));
+          void executeBatchMoveToPortfolio(targets);
+        },
+      });
+      return;
+    }
+    await executeBatchMoveToPortfolio(targets);
+  }, [selectedPaths, executeBatchMoveToPortfolio, isFilePublishedInHubCc]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -5743,6 +5856,39 @@ export function UserVaultWorkspace({
         </div>
       )}
 
+      {/* Banner de Aviso Creative Commons (CC BY 4.0) quando dialog envolve arquivo publicado no HUB */}
+      {actionDialog.isOpen && ccActionWarning && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-[170] max-w-lg w-[calc(100%-2rem)] rounded-2xl border border-amber-400/50 bg-amber-950/95 text-amber-100 p-4 shadow-2xl backdrop-blur-md"
+        >
+          <div className="flex items-start gap-3">
+            <span className="material-symbols-outlined text-amber-300 text-[22px] shrink-0">
+              public
+            </span>
+            <div className="text-xs leading-relaxed space-y-1.5">
+              <p className="font-bold text-amber-200">
+                Licença Creative Commons (CC BY 4.0) Permanente no HUB LabDiv
+              </p>
+              <p className="text-amber-100/90">
+                {ccActionWarning.count > 1
+                  ? `${ccActionWarning.count} arquivos selecionados integram publicações`
+                  : `"${ccActionWarning.fileName}" integra uma publicação`}{' '}
+                CC BY 4.0 permanente no HUB LabDiv. Alterar ou excluir aqui muda apenas o seu Cofre.
+              </p>
+              <a
+                href={`${process.env.NEXT_PUBLIC_HUB_URL || 'https://www.hublabdiv.com.br'}/lab`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-bold text-amber-300 hover:text-amber-200 underline underline-offset-2"
+              >
+                Solicitar anonimização no HUB →
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Diálogo de Ação / Confirmação Interno da Plataforma */}
       <VaultActionDialog
         isOpen={actionDialog.isOpen}
@@ -5755,7 +5901,10 @@ export function UserVaultWorkspace({
         defaultValue={actionDialog.defaultValue}
         placeholder={actionDialog.placeholder}
         onConfirm={actionDialog.onConfirm}
-        onCancel={() => setActionDialog((prev) => ({ ...prev, isOpen: false }))}
+        onCancel={() => {
+          setCcActionWarning(null);
+          setActionDialog((prev) => ({ ...prev, isOpen: false }));
+        }}
       />
     </div>
   );

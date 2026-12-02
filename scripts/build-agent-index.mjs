@@ -58,6 +58,7 @@ function extractSymbols(filePath) {
 
 const files = [
   ...walk(path.join(ROOT, 'src'), ['.ts', '.tsx']),
+  ...walk(path.join(ROOT, 'packages/studio-core/src'), ['.ts', '.tsx']),
   ...walk(path.join(ROOT, 'servidor'), ['.js']),
   ...walk(path.join(ROOT, 'supabase'), ['.sql']),
 ];

@@ -95,7 +95,7 @@ console.log('=== Testes Unitários da Onda 1 (Segurança, Edge Dinâmico & Migra
   }
 }
 
-// 2. TrashManager.setBaseDir e WebdavServer.setRootDir dinâmicos (Pedidos 14 & 7)
+// 2. TrashManager.setBaseDir e WebdavServer (getStorageDir dinâmico multi-tenant — Pedidos 14 & 7)
 {
   const tmpA = fs.mkdtempSync(path.join(os.tmpdir(), 'aurt-w1-a-'));
   const tmpB = fs.mkdtempSync(path.join(os.tmpdir(), 'aurt-w1-b-'));
@@ -110,12 +110,17 @@ console.log('=== Testes Unitários da Onda 1 (Segurança, Edge Dinâmico & Migra
     assert.equal(trash.manifestPath, path.join(path.resolve(tmpB), '.trash', 'trash_manifest.json'));
     assert.ok(fs.existsSync(trash.trashDir), 'Nova pasta .trash deve ser criada ao trocar storageDir');
 
-    const webdav = new WebdavServer(tmpA, { trashManager: trash });
-    assert.equal(webdav.rootDir, path.resolve(tmpA));
-    webdav.setRootDir(tmpB);
-    assert.equal(webdav.rootDir, path.resolve(tmpB));
-    assert.equal(webdav.resolveSafePath('/webdav/teste.txt'), path.join(path.resolve(tmpB), 'teste.txt'));
-    console.log('✓ [2] TrashManager.setBaseDir e WebdavServer.setRootDir atualizam dinamicamente sem reiniciar.');
+    // WebdavServer multi-tenant resolve o diretório de storage dinamicamente via getStorageDir() sem reiniciar
+    let activeStorageDir = path.resolve(tmpA);
+    const webdav = new WebdavServer({
+      basePath: '/webdav/cofre',
+      getStorageDir: () => activeStorageDir,
+    });
+    assert.equal(webdav.basePath, '/webdav/cofre');
+    assert.equal(webdav.getStorageDir(), path.resolve(tmpA));
+    activeStorageDir = path.resolve(tmpB);
+    assert.equal(webdav.getStorageDir(), path.resolve(tmpB));
+    console.log('✓ [2] TrashManager.setBaseDir e WebdavServer.getStorageDir atualizam dinamicamente sem reiniciar.');
   } finally {
     fs.rmSync(tmpA, { recursive: true, force: true });
     fs.rmSync(tmpB, { recursive: true, force: true });

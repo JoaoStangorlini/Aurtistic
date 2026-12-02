@@ -9,6 +9,7 @@
  *
  * Uso:
  *   node scripts/audit-card-nesting.mjs
+ *   node scripts/audit-card-nesting.mjs --scope=studio --fail-on-error
  *   node scripts/audit-card-nesting.mjs --fix-dark-cards
  */
 
@@ -16,19 +17,73 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const ROOT = process.cwd();
-const TARGET_DIRS = [path.join(ROOT, 'src/components'), path.join(ROOT, 'src/app')];
-const FIX_DARK = process.argv.includes('--fix-dark-cards');
+const args = process.argv.slice(2);
+const FIX_DARK = args.includes('--fix-dark-cards');
+const FAIL_ON_ERROR = args.includes('--fail-on-error');
+
+function parseScopeArg(argv) {
+  const eqFlag = argv.find((a) => a.startsWith('--scope='));
+  if (eqFlag) return eqFlag.slice('--scope='.length).trim();
+  const idx = argv.indexOf('--scope');
+  if (idx >= 0 && argv[idx + 1]) return argv[idx + 1].trim();
+  return 'all';
+}
+
+const SCOPE = parseScopeArg(args);
+
+const STUDIO_TARGETS = [
+  path.join(ROOT, 'src/components/organizacoes/studio'),
+  path.join(ROOT, 'packages/studio-core/src'),
+  path.join(ROOT, 'src/app/embed/studio'),
+  path.join(ROOT, 'src/components/embed'),
+  path.join(ROOT, 'src/app/(dashboard)/admin'),
+  path.join(ROOT, 'src/components/admin'),
+  path.join(ROOT, 'src/components/organizacoes/OrganizationHierarchyPanel.tsx'),
+];
+
+const ADMIN_TARGETS = [
+  path.join(ROOT, 'src/app/(dashboard)/admin'),
+  path.join(ROOT, 'src/components/admin'),
+  path.join(ROOT, 'src/components/organizacoes/OrganizationHierarchyPanel.tsx'),
+];
+
+function resolveTargetPaths(scopeArg) {
+  const scopes = scopeArg
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  if (scopes.length === 0 || scopes.includes('all')) {
+    return [
+      path.join(ROOT, 'src/components'),
+      path.join(ROOT, 'src/app'),
+      path.join(ROOT, 'packages/studio-core/src'),
+    ];
+  }
+  const set = new Set();
+  for (const s of scopes) {
+    if (s === 'studio') STUDIO_TARGETS.forEach((p) => set.add(p));
+    else if (s === 'admin') ADMIN_TARGETS.forEach((p) => set.add(p));
+  }
+  return set.size > 0 ? Array.from(set) : [path.join(ROOT, 'src/components'), path.join(ROOT, 'src/app')];
+}
+
+const TARGET_DIRS = resolveTargetPaths(SCOPE);
 
 const DARK_CARD_RE = /\bbg-\[(#07090e|#0a0f1d|#0c1220|#0f172a|#0b1121|#121724|#141a28)\]\b/gi;
 const CARD_CONTAINER_RE = /\b(bg-surface(?:\/\d+)?|org-card|bg-card)\b/;
 const ROUNDED_CARD_RE = /\brounded-(2xl|3xl|xl)\b/;
 const IGNORE_FILES = new Set(['canvas-renderer.ts']);
 
-function walk(dir, out = []) {
-  if (!fs.existsSync(dir)) return out;
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+function walk(targetPath, out = []) {
+  if (!fs.existsSync(targetPath)) return out;
+  const stat = fs.statSync(targetPath);
+  if (stat.isFile()) {
+    if (targetPath.endsWith('.tsx')) out.push(targetPath);
+    return out;
+  }
+  for (const entry of fs.readdirSync(targetPath, { withFileTypes: true })) {
     if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
-    const full = path.join(dir, entry.name);
+    const full = path.join(targetPath, entry.name);
     if (entry.isDirectory()) walk(full, out);
     else if (entry.name.endsWith('.tsx')) out.push(full);
   }
@@ -37,8 +92,9 @@ function walk(dir, out = []) {
 
 function countTagDelta(line) {
   const opens = (line.match(/<(div|section|article|aside|nav|form)\b/g) || []).length;
+  const selfClosing = (line.match(/<(div|section|article|aside|nav|form)\b[^>]*\/>/g) || []).length;
   const closes = (line.match(/<\/(div|section|article|aside|nav|form)>/g) || []).length;
-  return opens - closes;
+  return opens - selfClosing - closes;
 }
 
 function auditFile(filePath) {
@@ -120,7 +176,7 @@ for (const f of files) {
   }
 }
 
-console.log(`\n🔍 Auditoria de Cards & Contraste (${files.length} arquivos .tsx)`);
+console.log(`\n🔍 Auditoria de Cards & Contraste [scope=${SCOPE}] (${files.length} arquivos .tsx)`);
 console.log(`   • Fundos dark hardcoded fora de canvas/darkroom: ${totalDark}${FIX_DARK ? ' (corrigidos para bg-surface)' : ''}`);
 console.log(`   • Cards aninhados (card dentro de card): ${totalNested}\n`);
 
@@ -135,5 +191,12 @@ for (const item of summaryByFile.slice(0, 25)) {
 }
 if (summaryByFile.length > 25) {
   console.log(`\n... e mais ${summaryByFile.length - 25} arquivo(s).`);
+}
+
+if (FAIL_ON_ERROR && (totalDark > 0 || totalNested > 0)) {
+  console.error(
+    `\n❌ Falha na auditoria de cards/contraste [scope=${SCOPE}]: ${totalDark} dark hardcoded, ${totalNested} card(s) aninhado(s).`
+  );
+  process.exit(1);
 }
 

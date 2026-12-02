@@ -669,6 +669,8 @@ export function renderSlideToCanvas(
     editingTextLayerId?: string | null;
     bypassPhotoFilters?: boolean;
     onTextHeightOverflow?: (layerId: string, requiredNormHeight: number) => void;
+    skipLayerIds?: ReadonlySet<string>;
+    skipBrandBadge?: boolean;
   }
 ): void {
   ctx.save(); ctx.clearRect(0, 0, canvasW, canvasH);
@@ -691,6 +693,7 @@ export function renderSlideToCanvas(
     if (!layer.visible) continue;
     if (layer.folderId && hiddenFolderIds.has(layer.folderId)) continue;
     if (options?.editingTextLayerId && layer.id === options.editingTextLayerId) continue;
+    if (options?.skipLayerIds?.has(layer.id)) continue;
     ctx.save();
     if (layer.type === 'image') {
       const imgLayer = layer as StudioImageLayer;
@@ -769,6 +772,7 @@ export function renderSlideToCanvas(
           text: processed, mode: textLayer.textKind === 'title' ? 'title' : 'body',
           tokens, boxCenterX: 0, boxTopY: localTopY, maxBoxWidth, boxHeight: boxH, fontSize: textLayer.fontSize,
           align: textLayer.align, customColorOverride: textLayer.color,
+          tricolorAuto: Boolean(textLayer.tricolorAuto),
           lineHeightMultiplier: textLayer.lineHeight || 1.24,
           fontFamily: textLayer.fontFamily,
           bold: textLayer.bold,
@@ -819,7 +823,7 @@ export function renderSlideToCanvas(
     ctx.restore();
   }
 
-  if (slide.showBrandBadge && tokens) {
+  if (slide.showBrandBadge && tokens && !options?.skipBrandBadge) {
     ctx.save(); ctx.font = `700 22px ${tokens.fontDisplay || 'sans-serif'}`; ctx.fillStyle = tokens.textMuted || 'rgba(255,255,255,0.6)';
     ctx.textAlign = 'center'; ctx.fillText(slide.brandBadgeText || tokens.badgeTag || '', canvasW / 2, canvasH - 52); ctx.restore();
   }

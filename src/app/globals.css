@@ -1,6 +1,8 @@
 /* Este programa é um software livre (Licença AGPLv3) */
 @import url("https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=block");
 @import "tailwindcss";
+@import "katex/dist/katex.min.css";
+@source "../../packages/studio-core/src";
 @custom-variant dark (&:where([data-theme-mode="dark"], [data-theme-mode="dark"] *));
 
 .material-symbols-outlined {
@@ -588,27 +590,16 @@
 
 /* =====================================================================
    IDENTIDADE VISUAL DOS CARDS POR ORGANIZAÇÃO (.org-card)
+   Globalmente sem cards em temas limpos; cards ativos apenas no Show e HS.
    ===================================================================== */
-/* LabDiv: destaque colorido no topo + borda ciano oficial */
-html[data-theme-palette="labdiv"] .org-card,
-[data-org-brand="labdiv"] .org-card {
-  position: relative;
-  border-color: rgba(31, 159, 207, 0.45) !important;
-  box-shadow: 0 8px 28px -12px rgba(31, 159, 207, 0.25);
-}
-html[data-theme-palette="labdiv"] .org-card::before,
-[data-org-brand="labdiv"] .org-card::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 3px;
-  border-top-left-radius: inherit;
-  border-top-right-radius: inherit;
-  background: linear-gradient(90deg, #1F9FCF 0%, #FFCC00 50%, #F14343 100%);
-  pointer-events: none;
-  z-index: 2;
+.org-card {
+  background-color: transparent !important;
+  border-color: transparent !important;
+  border-bottom: 1px solid var(--border-subtle) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
 /* Show de Física: cards quadrados (bordas retas) e neon nas cores da marca (nunca branco) */
@@ -645,6 +636,111 @@ html[data-theme-palette="hs"] .org-card,
 }
 html[data-theme-palette="hs"][data-theme-mode="light"] .org-card,
 [data-org-brand="hs"][data-theme-mode="light"] .org-card {
+  background-color: #FFFFFF !important;
+  border-color: rgba(5, 150, 105, 0.45) !important;
+  box-shadow: 0 4px 16px rgba(5, 150, 105, 0.10) !important;
+}
+
+/* =====================================================================
+   CARDS CONDICIONAIS PARA FUNDOS CONFLITANTES (APENAS SHOW DE FÍSICA & HS)
+   Em temas limpos (LabDiv, Pessoal, etc.), .backdrop-card permanece plano
+   e .backdrop-card-inner usa --bg-surface. No Show e HS, .backdrop-card
+   assume card único opaco e .backdrop-card-inner recua para --bg-app.
+   ===================================================================== */
+@layer components {
+  .backdrop-card-list {
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .backdrop-card-inner {
+    background-color: var(--bg-surface);
+  }
+  .backdrop-card-focal {
+    background-color: var(--bg-surface);
+  }
+
+  html[data-theme-palette="show-da-fisica"] .backdrop-card-inner,
+  [data-org-brand="show-da-fisica"] .backdrop-card-inner,
+  html[data-theme-palette="hs"] .backdrop-card-inner,
+  [data-org-brand="hs"] .backdrop-card-inner {
+    background-color: var(--bg-app);
+  }
+}
+
+/* Show de Física (por org ativa ou paleta global com /bg-show.svg) */
+html[data-theme-palette="show-da-fisica"] .backdrop-card-list,
+[data-org-brand="show-da-fisica"] .backdrop-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  border-bottom: none !important;
+}
+html[data-theme-palette="show-da-fisica"] .backdrop-card,
+[data-org-brand="show-da-fisica"] .backdrop-card,
+html[data-theme-palette="show-da-fisica"] .backdrop-card-focal,
+[data-org-brand="show-da-fisica"] .backdrop-card-focal {
+  border-radius: 0 !important;
+  background-color: rgba(6, 10, 20, 0.94) !important;
+  border: 1.5px solid #00D4FF !important;
+  box-shadow: 0 0 16px rgba(0, 212, 255, 0.22), inset 0 0 12px rgba(0, 47, 254, 0.12) !important;
+  padding: 1rem !important;
+}
+html[data-theme-palette="show-da-fisica"] .backdrop-card.backdrop-card-compact,
+[data-org-brand="show-da-fisica"] .backdrop-card.backdrop-card-compact {
+  padding: 0.375rem 1rem !important;
+}
+html[data-theme-palette="show-da-fisica"] .backdrop-card.backdrop-card-flush,
+[data-org-brand="show-da-fisica"] .backdrop-card.backdrop-card-flush {
+  padding: 0 !important;
+}
+html[data-theme-palette="show-da-fisica"] .backdrop-card:nth-of-type(3n + 1),
+[data-org-brand="show-da-fisica"] .backdrop-card:nth-of-type(3n + 1) {
+  border-color: #01F300 !important;
+  box-shadow: 0 0 16px rgba(1, 243, 0, 0.22), inset 0 0 12px rgba(1, 243, 0, 0.08) !important;
+}
+html[data-theme-palette="show-da-fisica"] .backdrop-card:nth-of-type(3n + 3),
+[data-org-brand="show-da-fisica"] .backdrop-card:nth-of-type(3n + 3) {
+  border-color: #F60011 !important;
+  box-shadow: 0 0 16px rgba(246, 0, 17, 0.22), inset 0 0 12px rgba(246, 0, 17, 0.08) !important;
+}
+html[data-theme-palette="show-da-fisica"][data-theme-mode="light"] .backdrop-card,
+[data-org-brand="show-da-fisica"][data-theme-mode="light"] .backdrop-card,
+html[data-theme-palette="show-da-fisica"][data-theme-mode="light"] .backdrop-card-focal,
+[data-org-brand="show-da-fisica"][data-theme-mode="light"] .backdrop-card-focal {
+  background-color: #F4F7FF !important;
+  border-color: #002FFE !important;
+  box-shadow: 0 4px 16px rgba(0, 47, 254, 0.10) !important;
+}
+
+/* Hackerspace (por org ativa ou paleta global com MatrixCodeRain) */
+html[data-theme-palette="hs"] .backdrop-card-list,
+[data-org-brand="hs"] .backdrop-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  border-bottom: none !important;
+}
+html[data-theme-palette="hs"] .backdrop-card,
+[data-org-brand="hs"] .backdrop-card,
+html[data-theme-palette="hs"] .backdrop-card-focal,
+[data-org-brand="hs"] .backdrop-card-focal {
+  border-radius: 1rem;
+  background-color: rgba(8, 16, 12, 0.94) !important;
+  border: 1px solid rgba(0, 255, 102, 0.48) !important;
+  box-shadow: 0 0 16px rgba(0, 255, 102, 0.12), inset 0 0 10px rgba(0, 255, 102, 0.05) !important;
+  padding: 1rem !important;
+}
+html[data-theme-palette="hs"] .backdrop-card.backdrop-card-compact,
+[data-org-brand="hs"] .backdrop-card.backdrop-card-compact {
+  padding: 0.375rem 1rem !important;
+}
+html[data-theme-palette="hs"] .backdrop-card.backdrop-card-flush,
+[data-org-brand="hs"] .backdrop-card.backdrop-card-flush {
+  padding: 0 !important;
+}
+html[data-theme-palette="hs"][data-theme-mode="light"] .backdrop-card,
+[data-org-brand="hs"][data-theme-mode="light"] .backdrop-card,
+html[data-theme-palette="hs"][data-theme-mode="light"] .backdrop-card-focal,
+[data-org-brand="hs"][data-theme-mode="light"] .backdrop-card-focal {
   background-color: #FFFFFF !important;
   border-color: rgba(5, 150, 105, 0.45) !important;
   box-shadow: 0 4px 16px rgba(5, 150, 105, 0.10) !important;
@@ -959,5 +1055,145 @@ html:not([data-theme-palette="purple-gold"]) .from-\[\#FFCC00\].to-\[\#9D4EDD\] 
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 16mm;
+  }
+
+  body[data-studio-latex-print="true"] * {
+    visibility: hidden;
+  }
+
+  body[data-studio-latex-print="true"] .studio-latex-a4-sheet,
+  body[data-studio-latex-print="true"] .studio-latex-a4-sheet * {
+    visibility: visible;
+  }
+
+  body[data-studio-latex-print="true"] .studio-latex-a4-sheet {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #111827 !important;
+  }
+}
+
+/* =====================================================================
+   @aurtistic/studio-core — Folha Word/Docs & Chips KaTeX (Wave 0)
+   ===================================================================== */
+.studio-doc-sheet {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 8px 28px color-mix(in srgb, var(--text-primary) 7%, transparent);
+}
+
+.studio-doc-sheet :is(h1, h2, h3, strong) {
+  color: var(--text-primary);
+}
+
+.studio-doc-sheet blockquote {
+  border-left: 3px solid var(--accent-primary);
+  background-color: color-mix(in srgb, var(--accent-primary) 6%, transparent);
+  padding: 0.5rem 0.875rem;
+  border-radius: 0 0.5rem 0.5rem 0;
+}
+
+.studio-doc-sheet mark {
+  background-color: color-mix(in srgb, var(--accent-secondary) 36%, transparent);
+  color: var(--text-primary);
+  padding: 0.05rem 0.25rem;
+  border-radius: 0.25rem;
+}
+
+.studio-math-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.1rem 0.45rem;
+  margin: 0 0.125rem;
+  border-radius: 0.45rem;
+  border: 1px solid color-mix(in srgb, var(--accent-primary) 38%, var(--border-subtle));
+  background-color: color-mix(in srgb, var(--accent-primary) 10%, var(--bg-elevated));
+  color: var(--text-primary);
+  vertical-align: middle;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.studio-math-chip:hover {
+  border-color: var(--accent-primary);
+  background-color: color-mix(in srgb, var(--accent-primary) 16%, var(--bg-elevated));
+}
+
+/* ============================================================
+   Wave 3 — Motion Primitivos (ReactiveCard, MagneticButton)
+   GPU-only: usar transform e opacity — zero layout thrashing.
+   ============================================================ */
+
+/* ReactiveCard: glow suave no hover */
+[data-reactive-card="true"] {
+  will-change: transform, opacity;
+  transform: translateZ(0);
+}
+
+/* Botões magnéticos: transição de retorno suave */
+button,
+[role="button"],
+a[href] {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Sem efeito magnético em zonas de precisão ou opt-out */
+[data-studio-precision="true"] button,
+[data-studio-precision="true"] [role="button"],
+[data-no-magnetic] button,
+[data-no-magnetic] [role="button"],
+[data-dnd-zone] button,
+[data-vault-select] button,
+[data-photo-inspect] button,
+[data-context-menu] button {
+  transition: none !important;
+  transform: none !important;
+}
+
+/* SplashExpand: GPU compositing */
+.splash-expand {
+  will-change: clip-path, opacity;
+  transform: translateZ(0);
+}
+
+/* SegmentedPillSwitch indicator */
+.pill-indicator {
+  will-change: transform;
+}
+
+/* prefers-reduced-motion: desativa todas as animações de motion Wave 3 */
+@media (prefers-reduced-motion: reduce) {
+  [data-reactive-card="true"],
+  .splash-expand,
+  .pill-indicator {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+    clip-path: none !important;
+  }
+
+  button,
+  [role="button"],
+  a[href] {
+    transition: none !important;
+    transform: none !important;
   }
 }

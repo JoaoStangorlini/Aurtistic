@@ -1,5 +1,25 @@
 // Este programa é um software livre (Licença AGPLv3)
-export type AspectRatioKey = '1:1' | '4:5' | '9:16' | '16:9';
+export type AspectRatioKey =
+  | '1:1'
+  | '4:5'
+  | '9:16'
+  | '16:9'
+  | 'a4'
+  | 'a3'
+  | 'panfleto'
+  | 'custom';
+
+export type StudioOrientation = 'portrait' | 'landscape';
+export type StudioCustomUnit = 'px' | 'mm' | 'cm';
+
+export interface StudioCanvasFormatMeta {
+  orientation?: StudioOrientation;
+  customWidth?: number;
+  customHeight?: number;
+  customUnit?: StudioCustomUnit;
+  trifoldEnabled?: boolean;
+  bleedMm?: number;
+}
 
 export interface AspectDimension {
   width: number;
@@ -11,8 +31,12 @@ export interface AspectDimension {
 export const ASPECT_DIMENSIONS: Record<AspectRatioKey, AspectDimension> = {
   '1:1': { width: 1080, height: 1080, label: '1:1 Feed', cssAspect: '1 / 1' },
   '4:5': { width: 1080, height: 1350, label: '4:5 Retrato', cssAspect: '4 / 5' },
-  '9:16': { width: 1080, height: 1920, label: '9:16 Reels/Story', cssAspect: '9 / 16' },
-  '16:9': { width: 1920, height: 1080, label: '16:9 Paisagem', cssAspect: '16 / 9' },
+  '9:16': { width: 810, height: 1440, label: '9:16 Reels/Story', cssAspect: '9 / 16' },
+  '16:9': { width: 1440, height: 810, label: '16:9 Paisagem', cssAspect: '16 / 9' },
+  a4: { width: 1018, height: 1440, label: 'Poster A4', cssAspect: '210 / 297' },
+  a3: { width: 1018, height: 1440, label: 'Poster A3', cssAspect: '297 / 420' },
+  panfleto: { width: 1018, height: 1440, label: 'Panfleto', cssAspect: '210 / 297' },
+  custom: { width: 1080, height: 1350, label: 'Personalizado', cssAspect: '4 / 5' },
 };
 
 export interface CurvePoint {
@@ -183,6 +207,7 @@ export interface StudioTextLayer extends StudioLayerBase {
   letterSpacing: number;
   textKind?: 'title' | 'subtitle' | 'body' | 'label' | 'callout';
   uppercase?: boolean;
+  tricolorAuto?: boolean;
   pillBgColor?: string;
   pillBgOpacity?: number; // 0..100
   strokeColor?: string;
@@ -282,6 +307,7 @@ export interface StudioSlide {
   id: string;
   title: string;
   aspectRatio: AspectRatioKey;
+  formatMeta?: StudioCanvasFormatMeta;
   backgroundColor: string;
   backgroundGradient?: string;
   backgroundImageUrl?: string;
@@ -292,18 +318,56 @@ export interface StudioSlide {
   brandBadgeText?: string;
 }
 
+export type StudioDraftKind = 'visual' | 'project';
+
+export type StudioDraftProjectType =
+  | 'post'
+  | 'roteiro'
+  | 'campanha'
+  | 'proposta'
+  | 'texto'
+  | 'insta_imagem'
+  | 'insta_carrossel'
+  | 'poster'
+  | 'panfleto'
+  | 'post_hub'
+  | 'video'
+  | 'latex';
+
+export interface StudioDraftProjectMeta {
+  projectType?: StudioDraftProjectType;
+  hubChannel?: 'fluxo' | 'arte' | 'logs' | null;
+  parentProjectId?: string | null;
+  objectivesMarkdown?: string;
+  methodologyMarkdown?: string;
+  methodologyJson?: Record<string, unknown>;
+  initialScript?: string;
+  targetAudience?: string;
+  suggestedSubteamId?: string | null;
+}
+
+export type StudioEditorType = 'imagem' | 'grafica' | 'video';
+
 export interface StudioDraft {
   id: string;
+  dbId?: string;
+  draftId?: string;
   slotIndex: 1 | 2 | 3;
+  editorType?: StudioEditorType;
   storageKey?: string;
   scopeKey?: string;
   scope?: 'personal' | 'org';
   orgSlug?: string;
+  draftKind?: StudioDraftKind;
+  projectMeta?: StudioDraftProjectMeta;
   title: string;
+  isCustomTitle?: boolean;
+  draftStatus?: 'draft' | 'published';
   aspectRatio: AspectRatioKey;
   updatedAt: string;
   slides: StudioSlide[];
   thumbnailDataUrl?: string;
+  unreadFeedbackCount?: number;
 }
 
 export interface StudioTemplate {
@@ -318,7 +382,7 @@ export interface StudioTemplate {
   description?: string;
 }
 
-export type StudioStage = 'launcher' | 'editor' | 'publish';
+export type StudioStage = 'launcher' | 'project' | 'editor' | 'publish';
 export type StudioActiveTab = 'images' | 'edition' | 'masks' | 'brush' | 'texts' | 'elements' | 'palette' | 'layers';
 
 export interface StudioPublishPayload {

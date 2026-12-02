@@ -908,6 +908,7 @@ export async function updateThemePreferencesAction(theme: {
         overrideOrgTheme: safeOverride,
         updated_at: new Date().toISOString(),
       },
+      theme_origin: 'aurtistic_custom',
     });
     return { ok: true };
   } catch (err: any) {

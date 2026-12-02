@@ -83,7 +83,14 @@ function buildStyledTokensForLine(
   const fontFamily = opts.fontFamily || (mode === 'title' || isHeading ? tokens.fontDisplay : tokens.fontBody);
   const baseColor = customColorOverride || (mode === 'title' ? '#ffffff' : tokens.textPrimary);
   const accentColor = tokens.accents[0] || tokens.secondaryColor;
-  const tricolorPalette = tokens.accents.length >= 3 ? tokens.accents.slice(0, 3) : ['#ff1e1e', '#0066ff', '#00ff44'];
+  const tricolorPalette =
+    tokens.accents.length >= 3
+      ? tokens.accents.slice(0, 3)
+      : [
+          tokens.primaryColor || '#ff1e1e',
+          tokens.secondaryColor || '#0066ff',
+          tokens.tertiaryColor || '#00ff44',
+        ];
 
   const result: StyledWordToken[] = [];
   let wordCounter = 0;
@@ -153,7 +160,7 @@ function buildStyledTokensForLine(
         fillColor = accentColor;
         glowColor = accentColor;
         glowBlur = 14 * Math.max(0.4, tokens.glowIntensity);
-      } else if (mode === 'title' && tricolorAuto && !customColorOverride) {
+      } else if (tricolorAuto) {
         const neon = tricolorPalette[wordCounter % tricolorPalette.length];
         fillColor = neon;
         glowColor = neon;

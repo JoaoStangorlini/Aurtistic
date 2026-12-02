@@ -1,3 +1,4 @@
+-- Este programa é um software livre (Licença AGPLv3)
 -- Corrige get_share_link_public_meta para links pessoais (organization_id IS NULL),
 -- evitando erro PL/pgSQL 55000 ("record v_org is not assigned yet").
 

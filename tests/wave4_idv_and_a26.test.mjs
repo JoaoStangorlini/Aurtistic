@@ -35,11 +35,11 @@ assert.match(hubCallbackSrc, /!cookieState\s*\|\|\s*!state\s*\|\|\s*cookieState\
 assert.match(hubCallbackSrc, /searchParams\.set\(['"]hub_linked['"],\s*['"]success['"]\)/, 'Deve usar URL.searchParams.set para hub_linked=success');
 console.log('   ✓ hub-callback aplica CSRF estrito e URL.searchParams.set');
 
-// 5. Teste do parâmetro p_patch em merge_user_features_config (StudioLauncherView.tsx & Migration 14)
+// 5. Teste do parâmetro p_patch em merge_user_features_config (aurtistic-studio-adapter.ts & Migration 14)
 console.log('5. Testando parâmetro p_patch em merge_user_features_config...');
-const launcherSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/components/organizacoes/studio/StudioLauncherView.tsx'), 'utf8');
-assert.match(launcherSrc, /merge_user_features_config['"],\s*\{\s*p_patch:/, 'StudioLauncherView deve passar p_patch para merge_user_features_config');
-console.log('   ✓ StudioLauncherView usa p_patch corretamente em merge_user_features_config');
+const adapterSrc = fs.readFileSync(path.join(ROOT_DIR, 'src/lib/studio/aurtistic-studio-adapter.ts'), 'utf8');
+assert.match(adapterSrc, /merge_user_features_config['"],\s*\{\s*p_patch:/, 'aurtistic-studio-adapter deve passar p_patch para merge_user_features_config');
+console.log('   ✓ aurtistic-studio-adapter usa p_patch corretamente em merge_user_features_config');
 
 // 6. Teste de isIndeterminate em TasksView.tsx
 console.log('6. Testando isIndeterminate em TasksView.tsx...');

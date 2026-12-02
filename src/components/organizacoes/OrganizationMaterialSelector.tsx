@@ -126,8 +126,8 @@ export function OrganizationMaterialSelector({
           compact ? 'px-2.5 py-1.5' : 'px-3.5 py-2'
         } ${
           isPersonalActive
-            ? 'bg-surface border-border-subtle hover:border-[#FFCC00]/50 shadow-sm'
-            : 'bg-surface hover:bg-surface-hover shadow-md'
+            ? 'backdrop-card-inner border-border-subtle hover:border-[#FFCC00]/50 shadow-sm'
+            : 'backdrop-card-inner hover:bg-surface-hover shadow-md'
         }`}
         style={{
           borderColor: isPersonalActive

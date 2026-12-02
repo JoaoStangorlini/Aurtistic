@@ -2657,7 +2657,7 @@ export function TasksView({
                       onDrop={sortBy === 'manual' ? (e) => handleDrop(e, task.id) : undefined}
                       onDragEnd={sortBy === 'manual' ? () => setDropTargetId(null) : undefined}
                       onClick={(e) => handleRowClick(e, task.id)}
-                      className={`org-card group rounded-2xl border p-3.5 transition-all bg-surface ${
+                      className={`backdrop-card group border-b border-border-subtle p-3.5 transition-all ${
                         task.parent_id ? 'ml-6 border-l-4 border-l-[#FFCC00]' : ''
                       } ${
                         selectedTasks.has(task.id)
@@ -2674,13 +2674,24 @@ export function TasksView({
                       {/* Linha 1 (Acima do Título): Check + Status + Dimensão + Prioridade + Categoria + Responsável + Prazo + Ações */}
                       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                          <input
-                            type="checkbox"
-                            className="accent-[var(--accent-primary)] rounded-sm cursor-pointer shrink-0"
-                            checked={selectedTasks.has(task.id)}
-                            onChange={(e) => toggleCheckbox(e, task.id)}
+                          <label
                             onClick={(e) => e.stopPropagation()}
-                          />
+                            className="inline-flex items-center cursor-pointer shrink-0"
+                            title="Selecionar tarefa"
+                          >
+                            <input
+                              type="checkbox"
+                              className="sr-only"
+                              checked={selectedTasks.has(task.id)}
+                              onChange={(e) => toggleCheckbox(e, task.id)}
+                            />
+                            <span
+                              data-checked={selectedTasks.has(task.id) ? 'true' : 'false'}
+                              className="org-task-checkbox w-4 h-4 flex items-center justify-center shrink-0"
+                            >
+                              {selectedTasks.has(task.id) && <span className="material-symbols-outlined text-[13px] font-bold">check</span>}
+                            </span>
+                          </label>
                           {hasChildren && (
                             <button
                               type="button"
@@ -2844,18 +2855,38 @@ export function TasksView({
                   {/* Check + Ação unificados em 64px (Frente 2.7.5) */}
                   <th className="py-2.5 px-2 w-[64px] text-center shrink-0">
                     <div className="flex items-center justify-center gap-1">
-                      <input
-                        type="checkbox"
-                        className="accent-[var(--accent-primary)] rounded-sm cursor-pointer"
-                        onChange={(e) => {
-                          if (e.target.checked) {
-                            setSelectedTasks(new Set(processedTasks.map(t => t.id)));
-                          } else {
-                            setSelectedTasks(new Set());
-                          }
-                        }}
-                        checked={selectedTasks.size === processedTasks.length && processedTasks.length > 0}
-                      />
+                      {(() => {
+                        const allSelected = processedTasks.length > 0 && selectedTasks.size === processedTasks.length;
+                        const isIndeterminate = selectedTasks.size > 0 && !allSelected;
+                        return (
+                          <label className="inline-flex items-center cursor-pointer" title="Selecionar todas">
+                            <input
+                              type="checkbox"
+                              className="sr-only"
+                              aria-checked={allSelected ? 'true' : isIndeterminate ? 'mixed' : 'false'}
+                              ref={(el) => {
+                                if (el) el.indeterminate = isIndeterminate;
+                              }}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setSelectedTasks(new Set(processedTasks.map(t => t.id)));
+                                } else {
+                                  setSelectedTasks(new Set());
+                                }
+                              }}
+                              checked={allSelected}
+                            />
+                            <span
+                              data-checked={allSelected ? 'true' : 'false'}
+                              data-indeterminate={isIndeterminate ? 'true' : 'false'}
+                              className="org-task-checkbox w-4 h-4 flex items-center justify-center shrink-0"
+                            >
+                              {allSelected && <span className="material-symbols-outlined text-[13px] font-bold">check</span>}
+                              {isIndeterminate && <span className="material-symbols-outlined text-[13px] font-bold">remove</span>}
+                            </span>
+                          </label>
+                        );
+                      })()}
                     </div>
                   </th>
                   {/* 6 Colunas Essenciais: Título / Descrição */}

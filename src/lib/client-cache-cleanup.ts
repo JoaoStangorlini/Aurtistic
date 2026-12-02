@@ -1,8 +1,15 @@
 // Este programa é um software livre (Licença AGPLv3)
 'use client';
 
+import {
+  STUDIO_RECOVERY_DB_NAME,
+  wipeAllStudioLocalRecovery,
+} from '@/lib/studio/studio-local-recovery';
+import { VIDEO_CACHE_DB_NAME } from '@/lib/studio/video-cache';
+
 /**
  * Limpeza centralizada de todos os caches do cliente no logout:
+ * - Recovery cifrado do Studio (aurtistic_studio_recovery_v1: keys, snapshots e edge_sync_queue)
  * - Bancos IndexedDB (AurtisticOfflineDB, aurtistic_studio_v4, etc.)
  * - localStorage (tokens, temas escopados, sessões, exceto acessibilidade global)
  * - sessionStorage
@@ -10,8 +17,17 @@
 export async function clearAllUserClientCaches(): Promise<void> {
   if (typeof window === 'undefined') return;
 
+  // 0. Wipe explícito e completo do recovery cifrado do Studio (V3-Q14)
+  try {
+    await wipeAllStudioLocalRecovery();
+  } catch (e) {
+    console.warn('[CacheCleanup] Falha ao limpar recovery cifrado do Studio:', e);
+  }
+
   // 1. Limpa IndexedDB
   const knownDbs = [
+    STUDIO_RECOVERY_DB_NAME,
+    VIDEO_CACHE_DB_NAME,
     'AurtisticOfflineDB',
     'aurtistic_studio_v4',
     'aurtistic_offline_store',

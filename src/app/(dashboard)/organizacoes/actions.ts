@@ -26,7 +26,7 @@ const LABDIV_DEFAULT_ORG: any = {
   avatar_url: '/labdiv-logo.png',
   primary_color: '#049FFF',
   secondary_color: '#FFCC00',
-  storage_quota_bytes: 53687091200,
+  storage_quota_bytes: 26843545600,
   storage_used_bytes: 0,
   storage_policy: 'admin_or_permitted',
   brand_config: {
@@ -56,7 +56,7 @@ const SHOW_DA_FISICA_DEFAULT_ORG: any = {
   avatar_url: null,
   primary_color: '#0066ff',
   secondary_color: '#ff1e1e',
-  storage_quota_bytes: 53687091200,
+  storage_quota_bytes: 26843545600,
   storage_used_bytes: 0,
   storage_policy: 'admin_or_permitted',
   brand_config: {
@@ -86,7 +86,7 @@ const HS_DEFAULT_ORG: any = {
   avatar_url: '/hs-logo.png',
   primary_color: '#00ff66',
   secondary_color: '#ffcc00',
-  storage_quota_bytes: 53687091200,
+  storage_quota_bytes: 26843545600,
   storage_used_bytes: 0,
   storage_policy: 'admin_or_permitted',
   brand_config: {
@@ -542,6 +542,7 @@ export async function getOrganizationDetailsAction(orgId: string) {
       .from('organizations')
       .select('*')
       .eq('id', orgId)
+      .is('archived_at', null)
       .maybeSingle();
 
     if (!orgErr && org) {

@@ -10,10 +10,10 @@ import type {
   OrganizationSubteam,
 } from '@/types/organizations';
 import { saveTask } from '@/lib/offlineActions';
-import {
-  createOrganizationSubteamAction,
-  deleteOrganizationSubteamAction,
-} from '@/app/(dashboard)/organizacoes/actions';
+import { createOrganizationSubteamAction } from '@/app/(dashboard)/organizacoes/actions';
+import { transferSubteamAssetsAndDeleteAction } from '@/app/(dashboard)/organizacoes/hierarchy-actions';
+import { ORG_DRIVE_PATHS } from '@/lib/studio/org-drive-paths';
+import { OrganizationHierarchyPanel } from './OrganizationHierarchyPanel';
 
 export interface OrganizationAdminModalProps {
   isOpen: boolean;
@@ -41,7 +41,7 @@ export function OrganizationAdminModal({
   onSubteamsUpdated,
 }: OrganizationAdminModalProps) {
   const effectiveOrg = currentOrg || organization;
-  const [activeTab, setActiveTab] = useState<'associar' | 'reatribuir' | 'categorias' | 'membros' | 'lote'>('associar');
+  const [activeTab, setActiveTab] = useState<'associar' | 'reatribuir' | 'categorias' | 'membros' | 'hierarquia' | 'lote'>('associar');
   const [taskSearch, setTaskSearch] = useState('');
   const [nameMapping, setNameMapping] = useState<Record<string, string>>({});
   const [isProcessing, setIsProcessing] = useState(false);
@@ -51,6 +51,14 @@ export function OrganizationAdminModal({
   const [newCategoryName, setNewCategoryName] = useState('');
   const [newCategoryDesc, setNewCategoryDesc] = useState('');
   const [newCategoryColor, setNewCategoryColor] = useState('#14B8A6');
+
+  // Transferência segura obrigatória V3-Q6 ao excluir subequipe
+  const [pendingTransferSubteam, setPendingTransferSubteam] = useState<OrganizationSubteam | null>(null);
+  const [transferDestKind, setTransferDestKind] = useState<'subteam' | 'folder'>('subteam');
+  const [transferTargetSubteamId, setTransferTargetSubteamId] = useState('');
+  const [transferTargetFolder, setTransferTargetFolder] = useState<string>(ORG_DRIVE_PATHS.TEAM_ROOT);
+  const [transferError, setTransferError] = useState<string | null>(null);
+  const [transferBusy, setTransferBusy] = useState(false);
 
   // Extrai nomes distintos de responsáveis nas tarefas
   const distinctResponsavelNames = useMemo(() => {
@@ -294,6 +302,19 @@ export function OrganizationAdminModal({
           >
             <span className="material-symbols-outlined text-[16px]">group</span>
             <span>Equipe ({members.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('hierarquia')}
+            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-t-lg border-b-2 transition-colors cursor-pointer ${
+              activeTab === 'hierarquia'
+                ? 'border-accent-primary text-accent-primary bg-surface'
+                : 'border-transparent text-fg-secondary hover:text-white'
+            }`}
+          >
+            <span className="material-symbols-outlined text-[16px]">account_tree</span>
+            <span>Hierarquia &amp; Titularidade</span>
           </button>
         </div>
 
@@ -578,19 +599,21 @@ export function OrganizationAdminModal({
                         </div>
                         <button
                           type="button"
-                          onClick={async () => {
-                            const updated = subteams.filter((s) => s.id !== sub.id);
-                            onSubteamsUpdated?.(updated);
-                            setStatusMessage(`Removendo categoria "${sub.name}"...`);
-                            try {
-                              await deleteOrganizationSubteamAction(sub.id);
-                              setStatusMessage(`Categoria "${sub.name}" removida com sucesso no servidor.`);
-                            } catch (err) {
-                              console.error('[OrganizationAdminModal] Falha ao excluir subequipe:', err);
+                          onClick={() => {
+                            const otherSubteams = subteams.filter((s) => s.id !== sub.id);
+                            setPendingTransferSubteam(sub);
+                            setTransferError(null);
+                            if (otherSubteams.length > 0) {
+                              setTransferDestKind('subteam');
+                              setTransferTargetSubteamId(otherSubteams[0].id);
+                            } else {
+                              setTransferDestKind('folder');
+                              setTransferTargetSubteamId('');
+                              setTransferTargetFolder(ORG_DRIVE_PATHS.TEAM_ROOT);
                             }
                           }}
                           className="p-1.5 rounded-lg text-fg-muted hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer shrink-0"
-                          title="Remover categoria"
+                          title="Transferir ativos e remover categoria"
                         >
                           <span className="material-symbols-outlined text-[16px]">delete</span>
                         </button>
@@ -598,6 +621,108 @@ export function OrganizationAdminModal({
                     );
                   })}
                 </div>
+
+                {pendingTransferSubteam && (
+                  <div className="p-3 rounded-xl bg-app border border-amber-500/40 space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-amber-300">
+                        Transferir arquivos, projetos e tarefas antes de remover &ldquo;{pendingTransferSubteam.name}&rdquo;
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPendingTransferSubteam(null);
+                          setTransferError(null);
+                        }}
+                        className="text-fg-muted hover:text-fg cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-fg-muted">
+                      Nenhum arquivo físico será apagado; o nome legível original ficará registrado como histórico.
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setTransferDestKind('subteam')}
+                        disabled={subteams.filter((s) => s.id !== pendingTransferSubteam.id).length === 0}
+                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer disabled:opacity-40 ${
+                          transferDestKind === 'subteam'
+                            ? 'border-accent-primary text-accent-primary bg-surface'
+                            : 'border-border-subtle text-fg-secondary'
+                        }`}
+                      >
+                        Outra subequipe ativa
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTransferDestKind('folder')}
+                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                          transferDestKind === 'folder'
+                            ? 'border-accent-primary text-accent-primary bg-surface'
+                            : 'border-border-subtle text-fg-secondary'
+                        }`}
+                      >
+                        Pasta da organização
+                      </button>
+                    </div>
+                    {transferDestKind === 'subteam' ? (
+                      <select
+                        value={transferTargetSubteamId}
+                        onChange={(e) => setTransferTargetSubteamId(e.target.value)}
+                        className="w-full px-3 py-1.5 rounded-lg bg-surface border border-border-subtle text-fg"
+                      >
+                        {subteams
+                          .filter((s) => s.id !== pendingTransferSubteam.id)
+                          .map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.name}
+                            </option>
+                          ))}
+                      </select>
+                    ) : (
+                      <select
+                        value={transferTargetFolder}
+                        onChange={(e) => setTransferTargetFolder(e.target.value)}
+                        className="w-full px-3 py-1.5 rounded-lg bg-surface border border-border-subtle text-fg"
+                      >
+                        <option value={ORG_DRIVE_PATHS.TEAM_ROOT}>1 - Equipe (Pasta geral)</option>
+                        <option value={ORG_DRIVE_PATHS.ADMIN_ROOT}>2 - Administração</option>
+                        <option value={ORG_DRIVE_PATHS.COMM_ROOT}>3 - Comunicação</option>
+                        <option value={ORG_DRIVE_PATHS.COMM_STUDIO_PROJECTS}>3 - Comunicação/Projetos Studio</option>
+                      </select>
+                    )}
+                    {transferError && <p className="text-[11px] text-rose-400 font-semibold">{transferError}</p>}
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={transferBusy}
+                        onClick={async () => {
+                          setTransferBusy(true);
+                          setTransferError(null);
+                          const res = await transferSubteamAssetsAndDeleteAction({
+                            organizationId: effectiveOrg.id,
+                            sourceSubteamId: pendingTransferSubteam.id,
+                            targetSubteamId: transferDestKind === 'subteam' ? transferTargetSubteamId : null,
+                            targetFolderPath: transferDestKind === 'folder' ? transferTargetFolder : null,
+                          });
+                          setTransferBusy(false);
+                          if (!res.ok) {
+                            setTransferError(res.error || 'Falha ao transferir ativos da subequipe.');
+                            return;
+                          }
+                          onSubteamsUpdated?.(subteams.filter((s) => s.id !== pendingTransferSubteam.id));
+                          setStatusMessage(`Categoria "${pendingTransferSubteam.name}" transferida e removida com segurança.`);
+                          setPendingTransferSubteam(null);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        {transferBusy ? 'Transferindo...' : 'Confirmar transferência e remover'}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -708,6 +833,14 @@ export function OrganizationAdminModal({
                 </div>
               </div>
             </div>
+          )}
+
+          {/* ABA 5: Hierarquia & Titularidade */}
+          {activeTab === 'hierarquia' && (
+            <OrganizationHierarchyPanel
+              organization={effectiveOrg}
+              onStatusMessage={(msg) => setStatusMessage(msg)}
+            />
           )}
         </div>
       </div>

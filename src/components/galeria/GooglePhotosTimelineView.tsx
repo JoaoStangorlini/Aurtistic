@@ -358,9 +358,9 @@ export function GooglePhotosTimelineView({
   ];
 
   return (
-    <div className="min-h-full p-4 md:p-6 space-y-5 bg-app text-fg">
+    <div className="relative z-10 min-h-full p-4 md:p-6 space-y-5 text-fg">
       {/* Barra Superior Estilo Google Fotos */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-surface border border-border-subtle rounded-2xl p-4">
+      <div className="backdrop-card flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-4">
         <div className="flex flex-wrap items-center gap-4">
           <div>
             <h1 className="text-xl md:text-2xl font-black text-white">Galeria Contínua (Fotos)</h1>

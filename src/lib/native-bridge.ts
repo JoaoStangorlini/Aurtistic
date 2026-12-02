@@ -58,6 +58,101 @@ export interface DesktopCredentialSecurityStatus {
   reason?: string;
 }
 
+export interface DesktopFfmpegVideoExportInput {
+  suggestedFilename?: string;
+  width: number;
+  height: number;
+  fps?: 30 | 60;
+  bgBlurFill?: boolean;
+  autoDucking?: {
+    enabled: boolean;
+    reductionDb: number;
+    rampMs: number;
+  };
+  clips: Array<{
+    id?: string;
+    label: string;
+    localFilePath?: string;
+    streamUrl?: string;
+    trimInSec: number;
+    trimOutSec: number;
+    volume?: number;
+    speed?: number;
+    filterPreset?: 'none' | 'vivid' | 'warm' | 'cool' | 'documentary' | 'noir';
+    brightness?: number;
+    contrast?: number;
+    saturation?: number;
+    chromaKey?: {
+      enabled: boolean;
+      keyColorHex: string;
+      threshold: number;
+      smoothness: number;
+      spillSuppression: number;
+    };
+  }>;
+  overlays?: Array<{
+    id: string;
+    kind: 'image' | 'slide' | 'video' | 'math';
+    localFilePath?: string;
+    streamUrl?: string;
+    startSec: number;
+    durationSec: number;
+    trimInSec?: number;
+    trimOutSec?: number;
+    x: number;
+    y: number;
+    scale: number;
+    rotation?: number;
+    opacity: number;
+    chromaKey?: {
+      enabled: boolean;
+      keyColorHex: string;
+      threshold: number;
+      smoothness: number;
+      spillSuppression: number;
+    };
+  }>;
+  textOverlays?: Array<{
+    id: string;
+    kind: 'text' | 'lower_third' | 'math' | 'capcut_caption';
+    text: string;
+    subtitle?: string;
+    startSec: number;
+    durationSec: number;
+    x: number;
+    y: number;
+    fontSize?: number;
+    color?: string;
+    bgColor?: string;
+  }>;
+  transitions?: Array<{
+    id: string;
+    betweenClipIds: [string, string];
+    kind: 'crossfade' | 'dip_black' | 'slide' | 'zoom';
+    durationSec: number;
+  }>;
+  audioTracks?: Array<{
+    label: string;
+    role?: 'voice' | 'music' | 'sfx';
+    localFilePath?: string;
+    streamUrl?: string;
+    startSec?: number;
+    trimInSec: number;
+    trimOutSec: number;
+    volume?: number;
+  }>;
+  subtitles?: Array<{
+    startSec: number;
+    endSec: number;
+    text: string;
+  }>;
+  styledSubtitles?: {
+    enabled: boolean;
+    highlightColor?: string;
+    fontSize?: number;
+  };
+}
+
 interface AurtisticDesktopBridge {
   probeLan?: (url: string) => Promise<{ reachable: boolean; latencyMs?: number }>;
   getCredentialStatus?: () => Promise<DesktopCredentialSecurityStatus>;
@@ -81,6 +176,34 @@ interface AurtisticDesktopBridge {
   listTransfers?: () => Promise<NativeTransferStatus[]>;
   syncAlarms?: (payload: unknown) => Promise<{ ok: boolean }>;
   scheduleTaskNotifications?: (payload: unknown) => Promise<{ ok: boolean }>;
+  printLatexPdf?: (input?: { filename?: string }) => Promise<{
+    ok: boolean;
+    filePath?: string;
+    canceled?: boolean;
+    error?: string;
+  }>;
+  checkFfmpegAvailable?: () => Promise<{
+    available: boolean;
+    ffmpegPath?: string;
+    version?: string;
+  }>;
+  selectVideoMediaFiles?: () => Promise<string[]>;
+  stageTempMedia?: (input: {
+    filename: string;
+    bytes: Uint8Array;
+    mimeType: string;
+  }) => Promise<{
+    ok: boolean;
+    filePath?: string;
+    error?: string;
+  }>;
+  exportVideoFfmpeg?: (input: DesktopFfmpegVideoExportInput) => Promise<{
+    ok: boolean;
+    filePath?: string;
+    canceled?: boolean;
+    durationMs?: number;
+    error?: string;
+  }>;
   onTriggerEyeRest?: (cb: () => void) => () => void;
   onQuickWater?: (cb: () => void) => () => void;
   onToggleHyperfocus?: (cb: () => void) => () => void;
@@ -258,7 +381,7 @@ function getVaultTransferPlugin(): Record<string, (...args: unknown[]) => Promis
   return cap?.Plugins?.VaultTransfer ?? null;
 }
 
-function getDesktopBridge(): AurtisticDesktopBridge | null {
+export function getDesktopBridge(): AurtisticDesktopBridge | null {
   const win = getWindowAny();
   return (win?.aurtisticDesktop as AurtisticDesktopBridge | undefined) ?? null;
 }
@@ -575,4 +698,109 @@ export function subscribeDesktopEvents(handlers: {
   return () => {
     for (const fn of unsubs) fn();
   };
+}
+
+export async function exportDesktopPdfA4(suggestedFilename: string): Promise<{
+  supported: boolean;
+  ok: boolean;
+  filePath?: string;
+  canceled?: boolean;
+  error?: string;
+}> {
+  const desktop = getDesktopBridge();
+  if (!desktop?.printLatexPdf) {
+    return { supported: false, ok: false };
+  }
+  try {
+    const res = await desktop.printLatexPdf({ filename: suggestedFilename });
+    return {
+      supported: true,
+      ok: Boolean(res?.ok),
+      filePath: res?.filePath,
+      canceled: res?.canceled,
+      error: res?.error,
+    };
+  } catch (err: unknown) {
+    return {
+      supported: true,
+      ok: false,
+      error: err instanceof Error ? err.message : 'Falha ao gerar PDF via Electron.',
+    };
+  }
+}
+
+export async function checkDesktopFfmpegAvailable(): Promise<{
+  supported: boolean;
+  available: boolean;
+  ffmpegPath?: string;
+  version?: string;
+}> {
+  const desktop = getDesktopBridge();
+  if (!desktop?.checkFfmpegAvailable) {
+    return { supported: false, available: false };
+  }
+  const res = await desktop.checkFfmpegAvailable().catch(() => ({ available: false }));
+  return { supported: true, ...res };
+}
+
+export async function exportDesktopVideoFfmpeg(input: DesktopFfmpegVideoExportInput): Promise<{
+  supported: boolean;
+  ok: boolean;
+  filePath?: string;
+  canceled?: boolean;
+  durationMs?: number;
+  error?: string;
+}> {
+  const desktop = getDesktopBridge();
+  if (!desktop?.exportVideoFfmpeg) {
+    return { supported: false, ok: false };
+  }
+  try {
+    const res = await desktop.exportVideoFfmpeg(input);
+    return {
+      supported: true,
+      ok: Boolean(res?.ok),
+      filePath: res?.filePath,
+      canceled: res?.canceled,
+      durationMs: res?.durationMs,
+      error: res?.error,
+    };
+  } catch (err: unknown) {
+    return {
+      supported: true,
+      ok: false,
+      error: err instanceof Error ? err.message : 'Falha ao exportar vídeo via FFmpeg.',
+    };
+  }
+}
+
+export async function stageDesktopTempMedia(input: {
+  filename: string;
+  bytes: Uint8Array;
+  mimeType: string;
+}): Promise<{
+  supported: boolean;
+  ok: boolean;
+  filePath?: string;
+  error?: string;
+}> {
+  const desktop = getDesktopBridge();
+  if (!desktop?.stageTempMedia) {
+    return { supported: false, ok: false, error: 'Staging temporário desktop indisponível.' };
+  }
+  try {
+    const res = await desktop.stageTempMedia(input);
+    return {
+      supported: true,
+      ok: Boolean(res?.ok),
+      filePath: res?.filePath,
+      error: res?.error,
+    };
+  } catch (err: unknown) {
+    return {
+      supported: true,
+      ok: false,
+      error: err instanceof Error ? err.message : 'Falha ao fazer staging de mídia temporária.',
+    };
+  }
 }

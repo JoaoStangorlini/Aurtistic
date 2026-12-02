@@ -234,6 +234,8 @@ let USERS_ROOT_DIR = path.join(TENANT_BASE_DIR, 'users');
 let ORGS_ROOT_DIR = path.join(TENANT_BASE_DIR, 'orgs');
 let TENANT_UPLOAD_STAGING_DIR = path.join(TENANT_BASE_DIR, 'tmp_tenant_uploads');
 let BETA_BACKUP_PATH = path.join(STORAGE_DIR, 'aurtistic_beta_list.json');
+let PUBLIC_HUB_CC_DIR = path.join(STORAGE_DIR, 'public_hub_cc');
+let STAGED_HUB_CC_DIR = path.join(STORAGE_DIR, '.staged_hub_cc');
 
 function syncDerivedStoragePaths() {
   MEDIA_DIR = path.resolve(process.env.MEDIA_DIR || path.join(STORAGE_DIR, 'media'));
@@ -248,8 +250,10 @@ function syncDerivedStoragePaths() {
   ORGS_ROOT_DIR = path.join(TENANT_BASE_DIR, 'orgs');
   TENANT_UPLOAD_STAGING_DIR = path.join(TENANT_BASE_DIR, 'tmp_tenant_uploads');
   BETA_BACKUP_PATH = path.join(STORAGE_DIR, 'aurtistic_beta_list.json');
+  PUBLIC_HUB_CC_DIR = path.join(STORAGE_DIR, 'public_hub_cc');
+  STAGED_HUB_CC_DIR = path.join(STORAGE_DIR, '.staged_hub_cc');
 
-  for (const d of [USERS_ROOT_DIR, ORGS_ROOT_DIR, TENANT_UPLOAD_STAGING_DIR]) {
+  for (const d of [USERS_ROOT_DIR, ORGS_ROOT_DIR, TENANT_UPLOAD_STAGING_DIR, PUBLIC_HUB_CC_DIR, STAGED_HUB_CC_DIR]) {
     try {
       if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true });
     } catch { }
@@ -2315,6 +2319,10 @@ async function streamFileWithRange(req, res, filePath, options = {}) {
       return res.end();
     }
 
+    if (req.aborted || req.destroyed || res.writableEnded || res.destroyed) {
+      return;
+    }
+
     const stream = encHdr
       ? vaultCrypto.createDecryptStream(filePath, ownerNs, start, end)
       : fs.createReadStream(filePath, { start, end, highWaterMark: 64 * 1024 });
@@ -2325,7 +2333,8 @@ async function streamFileWithRange(req, res, filePath, options = {}) {
     req.on('close', destroyStream);
     res.on('close', destroyStream);
     stream.on('error', () => {
-      if (!res.headersSent) res.status(500).end();
+      destroyStream();
+      if (!res.headersSent && !res.writableEnded) res.status(500).end();
       else res.destroy();
     });
     return stream.pipe(res);
@@ -2335,6 +2344,9 @@ async function streamFileWithRange(req, res, filePath, options = {}) {
   res.setHeader('Content-Length', String(fileSize));
   if (req.method === 'HEAD') {
     return res.end();
+  }
+  if (req.aborted || req.destroyed || res.writableEnded || res.destroyed) {
+    return;
   }
   const stream = encHdr
     ? vaultCrypto.createDecryptStream(filePath, ownerNs)
@@ -2346,7 +2358,8 @@ async function streamFileWithRange(req, res, filePath, options = {}) {
   req.on('close', destroyStream);
   res.on('close', destroyStream);
   stream.on('error', () => {
-    if (!res.headersSent) res.status(500).end();
+    destroyStream();
+    if (!res.headersSent && !res.writableEnded) res.status(500).end();
     else res.destroy();
   });
   return stream.pipe(res);
@@ -2536,6 +2549,8 @@ function isAllowedCorsOrigin(origin) {
   if (ENV_ALLOWED_CORS_ORIGINS.includes(origin)) return true;
   return (
     origin === 'https://aurtistic.vercel.app' ||
+    origin === 'https://aurtistic.com.br' ||
+    origin === 'https://www.aurtistic.com.br' ||
     origin === 'https://hub-lab-div.vercel.app' ||
     /^https:\/\/aurtistic-[a-z0-9-]+-stangorlinis-projects\.vercel\.app$/i.test(origin) ||
     /^https:\/\/hub-lab-div-[a-z0-9-]+-stangorlinis-projects\.vercel\.app$/i.test(origin) ||
@@ -2543,6 +2558,7 @@ function isAllowedCorsOrigin(origin) {
     origin === 'https://hublabdiv.com.br' ||
     origin.endsWith('.hublabdiv.com.br') ||
     origin.startsWith('http://localhost') ||
+    /^http:\/\/[a-z0-9-]+\.localhost(:\d+)?$/i.test(origin) ||
     origin.startsWith('http://127.0.0.1') ||
     origin.startsWith('http://192.168.') ||
     origin === 'capacitor://localhost' ||
@@ -2559,6 +2575,8 @@ function applyTenantMediaCorsHeaders(req, res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
   }
   res.setHeader('Vary', 'Origin');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+  res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Accept-Ranges, Content-Length, Content-Disposition, X-Plaintext-Sha256');
   res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
 }
 
@@ -7671,9 +7689,10 @@ async function verifyTenantTicket(req, res, next) {
     const scopeType = payload.scopeType === 'org' ? 'org' : 'user';
     let userRoot;
     let pinNamespaceId = userId;
+    let cleanOrgSlug = null;
 
     if (scopeType === 'org') {
-      let cleanOrgSlug = String(payload.orgSlug || '').trim().toLowerCase();
+      cleanOrgSlug = String(payload.orgSlug || '').trim().toLowerCase();
       if (!cleanOrgSlug && payload.organizationId) {
         const KNOWN_ORGS = {
           '1ab41410-0000-4000-8000-000000000001': 'labdiv',
@@ -7715,10 +7734,11 @@ async function verifyTenantTicket(req, res, next) {
       : null;
 
     const rawPrefix = payload.allowedPrefix || payload.allowedPathPrefix || null;
+    const isReadOnlyTicket = Boolean(payload.readOnly || purpose === 'public_media');
     req.tenant = {
       userId,
       scopeType,
-      orgSlug: scopeType === 'org' ? String(payload.orgSlug).trim().toLowerCase() : null,
+      orgSlug: scopeType === 'org' ? cleanOrgSlug : null,
       organizationId: payload.organizationId || null,
       allowedOrgSlugs,
       pinNamespaceId,
@@ -7729,7 +7749,7 @@ async function verifyTenantTicket(req, res, next) {
       allowedPrefix: rawPrefix ? normalizeTenantRelPath(rawPrefix) : null,
       allowedPathsSet: new Set(allowedPathsArr),
       allowedPathsNormSet: new Set(allowedPathsArr.map((p) => stripAccentsLower(p))),
-      readOnly: Boolean(payload.readOnly || purpose === 'public_media'),
+      readOnly: isReadOnlyTicket,
       allowDownload: payload.allowDownload !== false,
       unlockedPinsSet,
       storageDir: reqStorageDir,
@@ -7740,6 +7760,27 @@ async function verifyTenantTicket(req, res, next) {
       getUsedBytes: (force) => getTenantUsedBytes(pinNamespaceId, userRoot, force, scopeType),
       adjustUsedBytes: (delta) => adjustTenantUsedBytes(pinNamespaceId, userRoot, delta, scopeType),
     };
+
+    // Defesa em profundidade (M0): bloqueia qualquer operação de escrita para tickets readOnly: true
+    // exceto endpoints comprovadamente de leitura/verificação ou gestão de token WebDAV (que herda callerReadOnly).
+    const methodUpper = String(req.method || 'GET').toUpperCase();
+    const reqPath = String(req.path || '');
+    const isReadOnlySafeMutation =
+      (methodUpper === 'POST' && (
+        reqPath === '/api/tenant/check-existing' ||
+        reqPath === '/api/tenant/pin/verify' ||
+        reqPath === '/api/tenant/webdav-tokens'
+      )) ||
+      (methodUpper === 'DELETE' && reqPath.startsWith('/api/tenant/webdav-tokens/'));
+    if (
+      isReadOnlyTicket &&
+      !['GET', 'HEAD', 'OPTIONS'].includes(methodUpper) &&
+      !isReadOnlySafeMutation
+    ) {
+      return res.status(403).json({
+        error: 'Ticket em modo somente leitura: operações de escrita estão bloqueadas.',
+      });
+    }
 
     return next();
   } catch (err) {
@@ -8353,6 +8394,8 @@ app.post('/api/tenant/folder-sync/apply', verifyTenantAuthOrDeviceToken, async (
 
 // 11.5.2. GET /api/tenant/stream e GET /api/tenant/download — Stream/Download HTTP 206 com suporte completo a Atalhos
 async function handleTenantStreamRequest(req, res, forceDownload = false) {
+  req.setTimeout?.(0);
+  res.setTimeout?.(0);
   applyTenantMediaCorsHeaders(req, res);
   try {
     const relPath = normalizeTenantRelPath(req.query.path);
@@ -8376,6 +8419,11 @@ async function handleTenantStreamRequest(req, res, forceDownload = false) {
         // Fallback transparente via proxy para o servidor remoto/FireStick
         const remoteStreamUrl = `${REMOTE_HUB_ORIGIN}/api/tenant/stream?${new URLSearchParams(req.query).toString()}`;
         const proxyReq = https.get(remoteStreamUrl, { headers: { 'User-Agent': 'Mozilla/5.0 firestick-dev-proxy' } }, (proxyRes) => {
+          if (req.aborted || res.writableEnded || res.destroyed) {
+            proxyRes.resume();
+            proxyReq.destroy();
+            return;
+          }
           if (proxyRes.statusCode === 200 || proxyRes.statusCode === 206) {
             const headers = { ...proxyRes.headers };
             delete headers['access-control-allow-origin'];
@@ -8383,13 +8431,33 @@ async function handleTenantStreamRequest(req, res, forceDownload = false) {
             delete headers['access-control-allow-headers'];
             delete headers['cross-origin-resource-policy'];
             delete headers['vary'];
-            res.writeHead(proxyRes.statusCode, headers);
-            return proxyRes.pipe(res);
+            if (!res.headersSent && !res.writableEnded) {
+              res.writeHead(proxyRes.statusCode, headers);
+              proxyRes.pipe(res);
+            } else {
+              proxyRes.resume();
+            }
+            return;
           }
-          return res.status(proxyRes.statusCode || 404).json({ error: 'Arquivo não encontrado localmente nem no servidor remoto.' });
+          proxyRes.resume();
+          if (!res.headersSent && !res.writableEnded) {
+            return res.status(proxyRes.statusCode || 404).json({ error: 'Arquivo não encontrado localmente nem no servidor remoto.' });
+          }
         });
+        const cleanupProxy = () => {
+          if (!proxyReq.destroyed) proxyReq.destroy();
+        };
+        req.on('aborted', cleanupProxy);
+        req.on('close', () => {
+          if (!res.writableEnded) cleanupProxy();
+        });
+        res.on('close', cleanupProxy);
         proxyReq.on('error', () => {
-          res.status(404).json({ error: 'Arquivo não encontrado no servidor local nem remoto.' });
+          if (!res.headersSent && !res.writableEnded) {
+            res.status(404).json({ error: 'Arquivo não encontrado no servidor local nem remoto.' });
+          } else if (!res.destroyed) {
+            res.destroy();
+          }
         });
         return;
       } else {
@@ -8404,6 +8472,10 @@ async function handleTenantStreamRequest(req, res, forceDownload = false) {
 
     return await streamFileWithRange(req, res, fullPath, { download: wantDownload });
   } catch (err) {
+    if (res.headersSent || res.writableEnded) {
+      res.destroy?.();
+      return;
+    }
     return res.status(err.statusCode || 500).json({ error: err.message });
   }
 }
@@ -8954,9 +9026,12 @@ app.get('/api/tenant/upload/chunked/:uploadId/status', verifyTenantAuthOrDeviceT
 app.post('/api/tenant/upload/chunked/:uploadId/complete', verifyTenantAuthOrDeviceToken, (req, res) =>
   chunkedUploadManager.handleComplete(req, res)
 );
-app.delete('/api/tenant/upload/chunked/:uploadId', verifyTenantAuthOrDeviceToken, (req, res) =>
-  chunkedUploadManager.handleAbort(req, res)
-);
+app.delete('/api/tenant/upload/chunked/:uploadId', verifyTenantAuthOrDeviceToken, (req, res) => {
+  if (req.tenant.readOnly || req.tenant.purpose === 'public_media') {
+    return res.status(403).json({ error: 'Ticket em modo somente leitura: upload bloqueado.' });
+  }
+  return chunkedUploadManager.handleAbort(req, res);
+});
 
 // 11.5.5.1. POST /api/tenant/check-existing — Verificação O(1) de Pré-existência de Arquivos (Deduplicação)
 app.post('/api/tenant/check-existing', verifyTenantTicket, async (req, res) => {
@@ -8984,22 +9059,171 @@ app.post('/api/tenant/check-existing', verifyTenantTicket, async (req, res) => {
     return res.status(err.statusCode || 500).json({ error: err.message });
   }
 });
+function assertNoSymlinkEscape(jailRoot, targetDir) {
+  const resolvedRoot = path.resolve(jailRoot);
+  const resolvedTarget = path.resolve(targetDir);
+  if (resolvedTarget !== resolvedRoot && !resolvedTarget.startsWith(resolvedRoot + path.sep)) {
+    const err = new Error('Path traversal fora da jaula do tenant bloqueado.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  let realRoot = resolvedRoot;
+  if (fs.existsSync(resolvedRoot)) {
+    const rootStat = fs.lstatSync(resolvedRoot);
+    if (rootStat.isSymbolicLink()) {
+      const err = new Error('Raiz do tenant não pode ser um symlink.');
+      err.statusCode = 403;
+      throw err;
+    }
+    realRoot = fs.realpathSync(resolvedRoot);
+  }
+
+  const rel = path.relative(resolvedRoot, resolvedTarget);
+  if (!rel || rel === '.') return;
+  const segments = rel.split(path.sep).filter(Boolean);
+  let cursor = resolvedRoot;
+  for (const seg of segments) {
+    if (seg === '.' || seg === '..') {
+      const err = new Error('Path traversal bloqueado.');
+      err.statusCode = 400;
+      throw err;
+    }
+    cursor = path.join(cursor, seg);
+    if (!fs.existsSync(cursor)) {
+      // Ainda podemos detectar symlink quebrado com lstatSync
+      try {
+        const brokenStat = fs.lstatSync(cursor);
+        if (brokenStat.isSymbolicLink()) {
+          const err = new Error('Symlink inválido ou fora da jaula do tenant bloqueado.');
+          err.statusCode = 403;
+          throw err;
+        }
+      } catch (lstatErr) {
+        if (lstatErr && lstatErr.statusCode) throw lstatErr;
+      }
+      continue;
+    }
+    const st = fs.lstatSync(cursor);
+    if (st.isSymbolicLink()) {
+      let realCursor = '';
+      try {
+        realCursor = fs.realpathSync(cursor);
+      } catch {
+        const err = new Error('Symlink fora da jaula do tenant bloqueado.');
+        err.statusCode = 403;
+        throw err;
+      }
+      if (realCursor !== realRoot && !realCursor.startsWith(realRoot + path.sep)) {
+        const err = new Error('Symlink fora da jaula do tenant bloqueado.');
+        err.statusCode = 403;
+        throw err;
+      }
+    } else if (!st.isDirectory()) {
+      const err = new Error('Caminho intermediário já existe como arquivo.');
+      err.statusCode = 409;
+      throw err;
+    }
+  }
+}
+
+function validateMkdirSegments(rawPath) {
+  const raw = String(rawPath || '');
+  if (raw.includes('\0') || raw.includes('\r') || raw.includes('\n') || raw.includes('\\')) {
+    const err = new Error('Caractere inválido no caminho de pasta.');
+    err.statusCode = 400;
+    throw err;
+  }
+  const clean = normalizeTenantRelPath(raw);
+  if (!clean) {
+    const err = new Error('Caminho da pasta não informado.');
+    err.statusCode = 400;
+    throw err;
+  }
+  const segments = clean.split('/');
+  const sanitized = [];
+  for (const seg of segments) {
+    if (!seg || seg === '.' || seg === '..' || seg.includes('..')) {
+      const err = new Error('Path traversal bloqueado.');
+      err.statusCode = 400;
+      throw err;
+    }
+    if (/[\x00-\x1f<>:"\\|?*]/.test(seg)) {
+      const err = new Error('Nome de pasta contém caracteres proibidos.');
+      err.statusCode = 400;
+      throw err;
+    }
+    const cleanSeg = sanitizeFilename(seg);
+    if (!cleanSeg || cleanSeg === '.' || cleanSeg === '..' || cleanSeg === '.trash') {
+      const err = new Error('Nome de pasta inválido.');
+      err.statusCode = 400;
+      throw err;
+    }
+    sanitized.push(cleanSeg);
+  }
+  return sanitized.join('/');
+}
+
 async function handleTenantCreateFolderRequest(req, res) {
   try {
     if (req.tenant.readOnly || req.tenant.purpose === 'public_media' || req.tenant.quotaLimitBytes <= 0) {
       return res.status(403).json({ error: 'Sem permissão para criar pastas.' });
     }
 
-    const parentRel = normalizeTenantRelPath(req.body?.parentFolder || '');
-    const cleanName = sanitizeFilename(req.body?.name || '');
-    if (!cleanName || cleanName === '.trash') {
-      return res.status(400).json({ error: 'Nome de pasta inválido.' });
+    const rawFullPath =
+      req.body?.path ??
+      req.body?.relativePath ??
+      req.body?.folderPath ??
+      req.body?.folder ??
+      null;
+
+    let relPath = '';
+    if (rawFullPath !== null && rawFullPath !== undefined && String(rawFullPath).trim() !== '') {
+      relPath = validateMkdirSegments(rawFullPath);
+    } else {
+      const rawName = String(req.body?.name ?? '');
+      if (
+        !rawName.trim() ||
+        rawName.includes('/') ||
+        rawName.includes('\\') ||
+        rawName.includes('\0') ||
+        rawName.includes('\r') ||
+        rawName.includes('\n') ||
+        rawName.trim() === '.' ||
+        rawName.trim() === '..' ||
+        rawName.includes('..')
+      ) {
+        return res.status(400).json({ error: 'Nome de pasta inválido (path traversal bloqueado).' });
+      }
+      const parentRel = normalizeTenantRelPath(req.body?.parentFolder || '');
+      const cleanName = sanitizeFilename(rawName);
+      if (!cleanName || cleanName === '.trash' || cleanName === '.' || cleanName === '..') {
+        return res.status(400).json({ error: 'Nome de pasta inválido.' });
+      }
+      relPath = parentRel ? `${parentRel}/${cleanName}` : cleanName;
     }
 
-    const relPath = parentRel ? `${parentRel}/${cleanName}` : cleanName;
+    if (req.tenant.allowedPrefix) {
+      const relNorm = stripAccentsLower(relPath);
+      const prefixNorm = stripAccentsLower(req.tenant.allowedPrefix);
+      if (relNorm !== prefixNorm && !relNorm.startsWith(`${prefixNorm}/`)) {
+        return res.status(403).json({ error: 'Criação de pasta fora do prefixo permitido.' });
+      }
+    }
+
     assertFolderPinUnlockedIfRequired(req, relPath);
+
+    const shortcutMatch = resolveOrgPersonalShortcutTarget(req.tenant.userRoot, relPath, {
+      scopeType: req.tenant.scopeType,
+      role: req.tenant.role,
+      allowedOrgSlugs: req.tenant.allowedOrgSlugs,
+    });
+    const jailBase = shortcutMatch ? shortcutMatch.targetBase : req.tenant.userRoot;
     const targetDir = req.tenant.resolveSafePath(relPath, { forWrite: true });
 
+    assertNoSymlinkEscape(jailBase, targetDir);
+
+    const alreadyExisted = fs.existsSync(targetDir);
     await fs.promises.mkdir(targetDir, { recursive: true });
     const totalUsedBytes = await req.tenant.getUsedBytes();
     const item = await buildTenantEntryDescriptorAsync(
@@ -9011,7 +9235,10 @@ async function handleTenantCreateFolderRequest(req, res) {
     );
 
     return res.json({
+      ok: true,
       success: true,
+      created: !alreadyExisted,
+      path: relPath,
       action: 'upsert',
       item,
       total_used_bytes: totalUsedBytes,
@@ -9679,6 +9906,406 @@ app.post('/api/internal/webdav-cache/invalidate', async (req, res) => {
     return res.status(500).json({ error: err.message });
   }
 });
+
+// ============================================================================
+// 11.5.10-B. HUB CC BY 4.0 — STAGING, PREVIEW, PROMOTE, CLEANUP & /public-cc
+// ============================================================================
+const HUB_CC_RISKY_EXTENSIONS = new Set([
+  '.html',
+  '.htm',
+  '.svg',
+  '.xml',
+  '.js',
+  '.mjs',
+  '.xhtml',
+  '.swf',
+]);
+
+function requireInternalHubSecret(req, res, next) {
+  const headerSecret = req.headers['x-internal-secret']
+    ? String(req.headers['x-internal-secret']).trim()
+    : '';
+  const authHeader = req.headers['authorization'] ? String(req.headers['authorization']) : '';
+  const bearerSecret = authHeader.toLowerCase().startsWith('bearer ')
+    ? authHeader.slice(7).trim()
+    : '';
+  const candidate = headerSecret || bearerSecret;
+  const expected = resolveTenantHmacSecret();
+  if (!candidate || !timingSafeMatch(candidate, expected)) {
+    return res.status(401).json({ ok: false, error: 'Não autorizado (segredo interno inválido).' });
+  }
+  return next();
+}
+
+function validateHubCcAssetId(rawAssetId) {
+  const id = String(rawAssetId || '').trim();
+  if (!/^[a-zA-Z0-9_-]{3,80}$/.test(id)) {
+    const err = new Error('assetId inválido.');
+    err.statusCode = 400;
+    throw err;
+  }
+  return id;
+}
+
+function signHubCcPreviewToken(assetId, fileName, ttlMs = 15 * 60 * 1000) {
+  const payload = {
+    assetId,
+    fileName,
+    exp: Date.now() + ttlMs,
+  };
+  const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', resolveTenantHmacSecret())
+    .update(`hub_cc_preview:${payloadB64}`)
+    .digest('base64url');
+  return `${payloadB64}.${sig}`;
+}
+
+function verifyHubCcPreviewToken(token, expectedAssetId, expectedFileName) {
+  if (!token || typeof token !== 'string' || !token.includes('.')) {
+    return { valid: false, error: 'Token de preview ausente ou inválido.' };
+  }
+  const [payloadB64, providedSig] = token.split('.');
+  if (!payloadB64 || !providedSig) {
+    return { valid: false, error: 'Token de preview incompleto.' };
+  }
+  const expectedSig = crypto
+    .createHmac('sha256', resolveTenantHmacSecret())
+    .update(`hub_cc_preview:${payloadB64}`)
+    .digest('base64url');
+  if (!timingSafeMatch(providedSig, expectedSig)) {
+    return { valid: false, error: 'Assinatura do token de preview inválida.' };
+  }
+  try {
+    const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+    if (!payload || Number(payload.exp) < Date.now()) {
+      return { valid: false, error: 'Token de preview expirado.' };
+    }
+    if (payload.assetId !== expectedAssetId || payload.fileName !== expectedFileName) {
+      return { valid: false, error: 'Token de preview não corresponde ao ativo.' };
+    }
+    return { valid: true };
+  } catch {
+    return { valid: false, error: 'Payload do token de preview inválido.' };
+  }
+}
+
+function applyPublicHubCcCorsHeaders(res) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Range');
+  res.setHeader(
+    'Access-Control-Expose-Headers',
+    'Content-Range, Accept-Ranges, Content-Length, Content-Disposition'
+  );
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+}
+
+app.post('/api/internal/hub-cc/stage', requireInternalHubSecret, async (req, res) => {
+  try {
+    const { tenantSlug, relPath, assetId: rawAssetId, fileName: rawFileName, scopeType: rawScope, orgSlug: rawOrgSlug, role, allowedOrgSlugs } = req.body || {};
+    const assetId = validateHubCcAssetId(rawAssetId);
+    const cleanRel = normalizeTenantRelPath(relPath);
+    if (!cleanRel) {
+      return res.status(400).json({ ok: false, error: 'relPath obrigatório.' });
+    }
+
+    const rawTenant = String(tenantSlug || '').trim();
+    const isOrg = rawScope === 'org' || rawTenant.toLowerCase().startsWith('org:');
+    let userId = rawTenant;
+    let scopeType = 'user';
+    let userRoot;
+    let ownerNs;
+
+    if (isOrg) {
+      scopeType = 'org';
+      const cleanOrgSlug = String(rawOrgSlug || rawTenant.replace(/^org:/i, '')).trim().toLowerCase();
+      if (!/^[a-z0-9][a-z0-9_-]{1,62}$/.test(cleanOrgSlug)) {
+        return res.status(400).json({ ok: false, error: 'orgSlug inválido.' });
+      }
+      userRoot = resolveSafeChildPath(ORGS_ROOT_DIR, cleanOrgSlug);
+      ownerNs = `org:${cleanOrgSlug}`;
+      userId = `org:${cleanOrgSlug}`;
+    } else {
+      if (!/^[a-zA-Z0-9_-]{3,80}$/.test(userId)) {
+        return res.status(400).json({ ok: false, error: 'tenantSlug inválido.' });
+      }
+      userRoot = resolveSafeChildPath(USERS_ROOT_DIR, userId);
+      ownerNs = `user:${userId}`;
+    }
+
+    const safeRole = role === 'admin' ? 'admin' : 'member';
+    const safeAllowedOrgs = Array.isArray(allowedOrgSlugs)
+      ? allowedOrgSlugs.map((s) => String(s).trim().toLowerCase()).filter(Boolean)
+      : null;
+
+    let fullPath = resolveTenantSafePath(
+      userId,
+      userRoot,
+      cleanRel,
+      { forWrite: false },
+      scopeType,
+      safeRole,
+      safeAllowedOrgs
+    );
+
+    // Verifica se o arquivo veio via atalho para derivar o namespace correto de descriptografia
+    let decryptNs = ownerNs;
+    const shortcutMatch = resolveOrgPersonalShortcutTarget(userRoot, cleanRel, {
+      scopeType,
+      role: safeRole,
+      allowedOrgSlugs: safeAllowedOrgs,
+    });
+    if (shortcutMatch) {
+      if (shortcutMatch.shortcutInfo?.targetOrgSlug) {
+        decryptNs = `org:${String(shortcutMatch.shortcutInfo.targetOrgSlug).toLowerCase()}`;
+      } else if (shortcutMatch.ownerUserId) {
+        decryptNs = `user:${shortcutMatch.ownerUserId}`;
+      }
+    }
+
+    if (!fs.existsSync(fullPath)) {
+      const allowAdminPortfolioFallback =
+        scopeType !== 'org' &&
+        isPortfolioRelatedRelPath(cleanRel) &&
+        (userId === PRIMARY_ADMIN_UUID || safeRole === 'admin');
+      const fallbackFile = resolveResilientPhysicalFile(userRoot, cleanRel, {
+        allowAdminPortfolioFallback,
+      });
+      if (fallbackFile && fs.existsSync(fallbackFile)) {
+        fullPath = fallbackFile;
+      } else {
+        return res.status(404).json({ ok: false, error: 'Arquivo de origem não encontrado no cofre.' });
+      }
+    }
+
+    const srcStat = await fs.promises.stat(fullPath).catch(() => null);
+    if (!srcStat || !srcStat.isFile()) {
+      return res.status(404).json({ ok: false, error: 'Caminho informado não é um arquivo válido.' });
+    }
+
+    const safeName = sanitizeFilename(rawFileName || path.basename(cleanRel));
+    const stageDir = resolveSafeChildPath(STAGED_HUB_CC_DIR, assetId);
+    await fs.promises.mkdir(stageDir, { recursive: true });
+    const destPath = resolveSafeChildPath(stageDir, safeName);
+    const tmpPath = path.join(stageDir, `.stage_${crypto.randomBytes(8).toString('hex')}.tmp`);
+
+    const encHdr = await vaultCrypto.readEncryptedHeader(fullPath).catch(() => null);
+    try {
+      if (encHdr) {
+        try {
+          vaultCrypto.getMasterKey();
+        } catch (keyErr) {
+          return res.status(503).json({ ok: false, error: keyErr.message });
+        }
+        await new Promise((resolve, reject) => {
+          const decStream = vaultCrypto.createDecryptStream(fullPath, decryptNs);
+          const outStream = fs.createWriteStream(tmpPath, { mode: 0o600 });
+          decStream.on('error', reject);
+          outStream.on('error', reject);
+          outStream.on('finish', resolve);
+          decStream.pipe(outStream);
+        });
+      } else {
+        try {
+          await fs.promises.copyFile(fullPath, tmpPath, fs.constants.COPYFILE_FICLONE);
+        } catch {
+          await fs.promises.copyFile(fullPath, tmpPath);
+        }
+      }
+      await fs.promises.rename(tmpPath, destPath);
+    } catch (copyErr) {
+      await fs.promises.unlink(tmpPath).catch(() => {});
+      throw copyErr;
+    }
+
+    const stagedStat = await fs.promises.stat(destPath);
+    const previewToken = signHubCcPreviewToken(assetId, safeName);
+
+    return res.json({
+      ok: true,
+      stagedRelPath: `${assetId}/${safeName}`,
+      fileName: safeName,
+      sizeBytes: stagedStat.size,
+      previewToken,
+    });
+  } catch (err) {
+    return res.status(err.statusCode || 500).json({ ok: false, error: err.message });
+  }
+});
+
+app.options('/api/internal/hub-cc/stage-preview/:assetId/:filename', (_req, res) => {
+  applyPublicHubCcCorsHeaders(res);
+  return res.status(204).end();
+});
+
+async function handleStagePreviewRequest(req, res) {
+  applyPublicHubCcCorsHeaders(res);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+  try {
+    const assetId = validateHubCcAssetId(req.params.assetId);
+    const safeName = sanitizeFilename(req.params.filename);
+    const token = req.query.token ? String(req.query.token) : '';
+    const check = verifyHubCcPreviewToken(token, assetId, safeName);
+    if (!check.valid) {
+      return res.status(401).json({ ok: false, error: check.error });
+    }
+    const stageDir = resolveSafeChildPath(STAGED_HUB_CC_DIR, assetId);
+    const fullPath = resolveSafeChildPath(stageDir, safeName);
+    const ext = path.extname(safeName).toLowerCase();
+    return await streamFileWithRange(req, res, fullPath, {
+      cacheControl: 'private, max-age=300',
+      download: HUB_CC_RISKY_EXTENSIONS.has(ext),
+    });
+  } catch (err) {
+    return res.status(err.statusCode || 400).json({ ok: false, error: err.message });
+  }
+}
+
+app.head('/api/internal/hub-cc/stage-preview/:assetId/:filename', handleStagePreviewRequest);
+app.get('/api/internal/hub-cc/stage-preview/:assetId/:filename', handleStagePreviewRequest);
+
+app.post('/api/internal/hub-cc/promote', requireInternalHubSecret, async (req, res) => {
+  try {
+    const { assetId: rawAssetId, fileName: rawFileName, stagedRelPath } = req.body || {};
+    const assetId = validateHubCcAssetId(rawAssetId);
+    const safeName = sanitizeFilename(
+      rawFileName || (stagedRelPath ? path.basename(String(stagedRelPath)) : '')
+    );
+
+    const srcDir = resolveSafeChildPath(STAGED_HUB_CC_DIR, assetId);
+    const srcPath = stagedRelPath
+      ? resolveSafeChildPath(STAGED_HUB_CC_DIR, normalizeTenantRelPath(stagedRelPath))
+      : resolveSafeChildPath(srcDir, safeName);
+
+    const destDir = resolveSafeChildPath(PUBLIC_HUB_CC_DIR, assetId);
+    const finalDest = resolveSafeChildPath(destDir, safeName);
+
+    if (!fs.existsSync(srcPath)) {
+      if (fs.existsSync(finalDest)) {
+        return res.json({
+          ok: true,
+          publicPath: `/public-cc/${assetId}/${encodeURIComponent(safeName)}`,
+          alreadyPromoted: true,
+        });
+      }
+      return res.status(404).json({ ok: false, error: 'Arquivo em staging não encontrado para promoção.' });
+    }
+
+    await fs.promises.mkdir(destDir, { recursive: true });
+    const tmpDest = path.join(destDir, `.promote_${crypto.randomBytes(8).toString('hex')}.tmp`);
+    try {
+      try {
+        await fs.promises.copyFile(srcPath, tmpDest, fs.constants.COPYFILE_FICLONE);
+      } catch {
+        await fs.promises.copyFile(srcPath, tmpDest);
+      }
+      await fs.promises.rename(tmpDest, finalDest);
+    } catch (err) {
+      await fs.promises.unlink(tmpDest).catch(() => {});
+      throw err;
+    }
+
+    await fs.promises.rm(srcDir, { recursive: true, force: true }).catch(() => {});
+
+    const ext = path.extname(safeName).toLowerCase();
+    if (ext === '.mp4' || ext === '.mov' || ext === '.m4v') {
+      const fastTmp = path.join(destDir, `.fast_${crypto.randomBytes(6).toString('hex')}${ext}`);
+      execFile(
+        'ffmpeg',
+        ['-y', '-i', finalDest, '-c', 'copy', '-movflags', '+faststart', fastTmp],
+        { timeout: 120_000 },
+        (ffErr) => {
+          if (!ffErr && fs.existsSync(fastTmp)) {
+            fs.promises.rename(fastTmp, finalDest).catch(() => {
+              fs.promises.unlink(fastTmp).catch(() => {});
+            });
+          } else {
+            fs.promises.unlink(fastTmp).catch(() => {});
+          }
+        }
+      );
+    }
+
+    return res.json({
+      ok: true,
+      publicPath: `/public-cc/${assetId}/${encodeURIComponent(safeName)}`,
+    });
+  } catch (err) {
+    return res.status(err.statusCode || 500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/internal/hub-cc/cleanup-expired', requireInternalHubSecret, async (req, res) => {
+  try {
+    const { assetIds, maxAgeDays } = req.body || {};
+    let deletedCount = 0;
+
+    if (Array.isArray(assetIds) && assetIds.length > 0) {
+      for (const rawId of assetIds) {
+        try {
+          const assetId = validateHubCcAssetId(rawId);
+          const dir = resolveSafeChildPath(STAGED_HUB_CC_DIR, assetId);
+          if (fs.existsSync(dir)) {
+            await fs.promises.rm(dir, { recursive: true, force: true });
+            deletedCount += 1;
+          }
+        } catch {
+          // Ignora assetId inválido individualmente
+        }
+      }
+    }
+
+    if (!Array.isArray(assetIds) || typeof maxAgeDays === 'number') {
+      const days = typeof maxAgeDays === 'number' && maxAgeDays > 0 ? maxAgeDays : 14;
+      const cutoffMs = Date.now() - days * 24 * 60 * 60 * 1000;
+      if (fs.existsSync(STAGED_HUB_CC_DIR)) {
+        const entries = await fs.promises.readdir(STAGED_HUB_CC_DIR, { withFileTypes: true }).catch(() => []);
+        for (const ent of entries) {
+          if (!ent.isDirectory()) continue;
+          const dirPath = path.join(STAGED_HUB_CC_DIR, ent.name);
+          const st = await fs.promises.stat(dirPath).catch(() => null);
+          if (st && st.mtimeMs < cutoffMs) {
+            await fs.promises.rm(dirPath, { recursive: true, force: true }).catch(() => {});
+            deletedCount += 1;
+          }
+        }
+      }
+    }
+
+    return res.json({ ok: true, deletedCount });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.options('/public-cc/:assetId/:filename', (_req, res) => {
+  applyPublicHubCcCorsHeaders(res);
+  return res.status(204).end();
+});
+
+async function handlePublicHubCcRequest(req, res) {
+  applyPublicHubCcCorsHeaders(res);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+  try {
+    const assetId = validateHubCcAssetId(req.params.assetId);
+    const safeName = sanitizeFilename(req.params.filename);
+    const assetDir = resolveSafeChildPath(PUBLIC_HUB_CC_DIR, assetId);
+    const fullPath = resolveSafeChildPath(assetDir, safeName);
+    const ext = path.extname(safeName).toLowerCase();
+    return await streamFileWithRange(req, res, fullPath, {
+      cacheControl: 'public, max-age=31536000, immutable',
+      download: HUB_CC_RISKY_EXTENSIONS.has(ext),
+    });
+  } catch (err) {
+    return res.status(err.statusCode || 404).json({ ok: false, error: err.message });
+  }
+}
+
+app.head('/public-cc/:assetId/:filename', handlePublicHubCcRequest);
+app.get('/public-cc/:assetId/:filename', handlePublicHubCcRequest);
 
 // 11.5.10. GET /api/tenant/zip — Exportação ZIP sob demanda (fflate)
 app.get('/api/tenant/zip', verifyTenantTicket, async (req, res) => {
