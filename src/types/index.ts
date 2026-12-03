@@ -41,6 +41,7 @@ export interface Task {
   ordem_manual?: number;
   is_favorite?: boolean;
   parent_id?: string | null;
+  project_id?: string | null;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   custom_fields?: Record<string, any>;
 }

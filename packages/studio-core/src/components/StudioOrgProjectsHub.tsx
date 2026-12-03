@@ -1,9 +1,9 @@
 // Este programa é um software livre (Licença AGPLv3)
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
-import { useStudio } from './StudioContext';
+import { useOptionalStudio } from './StudioContext';
 import { StudioPromoteDraftModal, type StudioPromoteDraftPayload } from './StudioPromoteDraftModal';
 
 const StudioSupervisorDraftsDrawer = dynamic(
@@ -16,10 +16,12 @@ const StudioProjectDriveDrawer = dynamic(
   { ssr: false }
 );
 import { useStudioHostAdapter } from '../host-adapter';
+import { StudioTagPicker, type StudioTagItem } from './StudioTagPicker';
 import type { OrganizationMember, OrganizationSubteam } from '../types/organizations';
 import type {
   ProjectVisibility,
   StudioApprovalCapabilities,
+  StudioProjectFolder,
   StudioProjectPhase,
   StudioProjectSummary,
   StudioProjectType,
@@ -35,10 +37,11 @@ const PHASE_COLUMNS: Array<{ id: Exclude<StudioProjectPhase, 'arquivado'>; label
 ];
 
 export interface StudioOrgProjectsHubProps {
-  organizationId: string;
+  organizationId: string | null;
   orgSlug: string;
   promotingDraft?: StudioDraft | null;
   onClearPromotingDraft?: () => void;
+  onOpenProject?: (projectId: string) => void;
 }
 
 export function StudioOrgProjectsHub({
@@ -46,11 +49,25 @@ export function StudioOrgProjectsHub({
   orgSlug,
   promotingDraft = null,
   onClearPromotingDraft,
+  onOpenProject,
 }: StudioOrgProjectsHubProps) {
+  const isPersonal = !organizationId;
   const adapter = useStudioHostAdapter();
-  const { openProject, deleteDraftSlot } = useStudio();
+  const studio = useOptionalStudio();
+  const handleOpenProject = useCallback(
+    (projectId: string) => {
+      if (onOpenProject) {
+        onOpenProject(projectId);
+      } else {
+        studio?.openProject(projectId);
+      }
+    },
+    [onOpenProject, studio]
+  );
+  const reconciledScopeRef = useRef<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [projects, setProjects] = useState<StudioProjectSummary[]>([]);
+  const [folders, setFolders] = useState<StudioProjectFolder[]>([]);
   const [subteams, setSubteams] = useState<OrganizationSubteam[]>([]);
   const [members, setMembers] = useState<OrganizationMember[]>([]);
   const [caps, setCaps] = useState<StudioApprovalCapabilities | null>(null);
@@ -58,6 +75,8 @@ export function StudioOrgProjectsHub({
   const [layout, setLayout] = useState<'kanban' | 'list'>('kanban');
   const [search, setSearch] = useState('');
   const [subteamFilter, setSubteamFilter] = useState('');
+  const [dimensaoFilter, setDimensaoFilter] = useState('');
+  const [folderFilter, setFolderFilter] = useState<'all' | 'none' | string>('all');
   const [onlyPendingApproval, setOnlyPendingApproval] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
 
@@ -68,18 +87,51 @@ export function StudioOrgProjectsHub({
   const [newType, setNewType] = useState<StudioProjectType>('post');
   const [newSubteamId, setNewSubteamId] = useState('');
   const [newVisibility, setNewVisibility] = useState<ProjectVisibility>('org');
+  const [newFolderId, setNewFolderId] = useState('');
+  const [newDimensao, setNewDimensao] = useState('');
   const [newObjectives, setNewObjectives] = useState('');
   const [newMethodology, setNewMethodology] = useState('');
   const [creating, setCreating] = useState(false);
 
+  const [folderFormOpen, setFolderFormOpen] = useState(false);
+  const [folderName, setFolderName] = useState('');
+  const [folderParentId, setFolderParentId] = useState('');
+  const [folderDimensao, setFolderDimensao] = useState('');
+  const [savingFolder, setSavingFolder] = useState(false);
+  const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
+  const [editingFolderName, setEditingFolderName] = useState('');
+  const [editingFolderDimensao, setEditingFolderDimensao] = useState('');
+  const [projectTagsMap, setProjectTagsMap] = useState<Record<string, StudioTagItem[]>>({});
+  const [folderTagsMap, setFolderTagsMap] = useState<Record<string, StudioTagItem[]>>({});
+
   const loadProjects = useCallback(async () => {
     setLoading(true);
-    const res = await adapter.projects.list(organizationId);
+    const [res, foldersRes] = await Promise.all([
+      adapter.projects.list(organizationId),
+      adapter.projects.listFolders ? adapter.projects.listFolders(organizationId) : Promise.resolve({ ok: true, folders: [] }),
+    ]);
     if (res.ok) {
       setProjects(res.projects);
       if (res.subteams) setSubteams(res.subteams);
       if (res.members) setMembers(res.members);
       if (res.capabilities !== undefined) setCaps(res.capabilities);
+    }
+    if (foldersRes.ok) {
+      setFolders(foldersRes.folders || []);
+    }
+    if (adapter.tags) {
+      const projectIds = (res.ok ? res.projects : []).map((p) => p.id);
+      const folderIds = (foldersRes.ok ? foldersRes.folders || [] : []).map((f) => f.id);
+      const [pTagsRes, fTagsRes] = await Promise.all([
+        projectIds.length > 0
+          ? adapter.tags.listEntityBatch({ entityType: 'project', entityIds: projectIds, organizationId })
+          : Promise.resolve({ ok: true, tagsByEntity: {} }),
+        folderIds.length > 0
+          ? adapter.tags.listEntityBatch({ entityType: 'folder', entityIds: folderIds, organizationId })
+          : Promise.resolve({ ok: true, tagsByEntity: {} }),
+      ]);
+      if (pTagsRes.ok) setProjectTagsMap(pTagsRes.tagsByEntity);
+      if (fTagsRes.ok) setFolderTagsMap(fTagsRes.tagsByEntity);
     }
     setLoading(false);
   }, [organizationId, adapter]);
@@ -88,12 +140,68 @@ export function StudioOrgProjectsHub({
     void loadProjects();
   }, [loadProjects]);
 
+  useEffect(() => {
+    if (loading || !adapter.projects.reconcilePendingVault) return;
+    const scopeKey = organizationId || 'personal';
+    if (reconciledScopeRef.current === scopeKey) return;
+
+    const hasPending =
+      folders.some((f) => f.vault_sync_status === 'pending') ||
+      projects.some((p) => p.vault_sync_status === 'pending');
+
+    if (!hasPending) return;
+    reconciledScopeRef.current = scopeKey;
+
+    let cancelled = false;
+    void adapter.projects.reconcilePendingVault(organizationId).then((res) => {
+      if (!cancelled && res.ok && (res.reconciledFolders > 0 || res.reconciledProjects > 0)) {
+        void loadProjects();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [loading, folders, projects, organizationId, adapter, loadProjects]);
+
+  const availableDimensoes = useMemo(() => {
+    const set = new Set<string>();
+    for (const f of folders) {
+      if (f.dimensao?.trim()) set.add(f.dimensao.trim());
+    }
+    for (const p of projects) {
+      if (p.dimensao?.trim()) set.add(p.dimensao.trim());
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [folders, projects]);
+
+  const filteredFolders = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return folders.filter((f) => {
+      if (dimensaoFilter && (f.dimensao || '').trim() !== dimensaoFilter) return false;
+      if (q && !f.name.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [folders, dimensaoFilter, search]);
+
+  const foldersById = useMemo(() => {
+    const map = new Map<string, StudioProjectFolder>();
+    for (const f of folders) map.set(f.id, f);
+    return map;
+  }, [folders]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return projects.filter((p) => {
       if (!showArchived && p.phase === 'arquivado') return false;
       if (showArchived && p.phase !== 'arquivado') return false;
       if (subteamFilter && p.subteam_id !== subteamFilter) return false;
+      if (folderFilter === 'none' && p.folder_id) return false;
+      if (folderFilter !== 'all' && folderFilter !== 'none' && p.folder_id !== folderFilter) return false;
+      if (dimensaoFilter) {
+        const projDim = (p.dimensao || '').trim();
+        const folderDim = p.folder_id ? (foldersById.get(p.folder_id)?.dimensao || '').trim() : '';
+        if (projDim !== dimensaoFilter && folderDim !== dimensaoFilter) return false;
+      }
       if (q && !p.title.toLowerCase().includes(q)) return false;
       if (onlyPendingApproval && caps) {
         if (p.phase === 'elaboracao') return caps.canApproveScript;
@@ -103,19 +211,21 @@ export function StudioOrgProjectsHub({
       }
       return true;
     });
-  }, [projects, search, subteamFilter, onlyPendingApproval, showArchived, caps]);
+  }, [projects, search, subteamFilter, folderFilter, dimensaoFilter, foldersById, onlyPendingApproval, showArchived, caps]);
 
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim()) return;
-    if (newVisibility === 'subteam' && !newSubteamId) return;
+    if (!isPersonal && newVisibility === 'subteam' && !newSubteamId) return;
     setCreating(true);
     const res = await adapter.projects.create({
       organizationId,
+      folderId: newFolderId || (folderFilter !== 'all' && folderFilter !== 'none' ? folderFilter : null),
+      dimensao: newDimensao.trim() || dimensaoFilter || null,
       title: newTitle.trim(),
       projectType: newType,
-      subteamId: newSubteamId || null,
-      visibility: newVisibility,
+      subteamId: isPersonal ? null : newSubteamId || null,
+      visibility: isPersonal ? 'org' : newVisibility,
       objectivesMarkdown: newObjectives,
       methodologyMarkdown: newMethodology,
     });
@@ -123,13 +233,82 @@ export function StudioOrgProjectsHub({
     if (res.ok && res.project) {
       setCreateOpen(false);
       setNewTitle('');
+      setNewDimensao('');
+      setNewFolderId('');
       setNewObjectives('');
       setNewMethodology('');
-      openProject(res.project.id);
+      handleOpenProject(res.project.id);
+    }
+  };
+
+  const handleCreateFolder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!folderName.trim() || !adapter.projects.createFolder) return;
+    setSavingFolder(true);
+    const res = await adapter.projects.createFolder({
+      organizationId,
+      name: folderName.trim(),
+      parentFolderId: folderParentId || null,
+      dimensao: folderDimensao.trim() || null,
+    });
+    setSavingFolder(false);
+    if (res.ok) {
+      setFolderName('');
+      setFolderParentId('');
+      setFolderDimensao('');
+      setFolderFormOpen(false);
+      void loadProjects();
+    }
+  };
+
+  const handleSaveEditFolder = async (folderId: string) => {
+    if (!editingFolderName.trim() || !adapter.projects.updateFolder) return;
+    const res = await adapter.projects.updateFolder({
+      folderId,
+      name: editingFolderName.trim(),
+      dimensao: editingFolderDimensao.trim() || null,
+    });
+    if (res.ok) {
+      setEditingFolderId(null);
+      void loadProjects();
+    }
+  };
+
+  const handleDeleteFolder = async (folder: StudioProjectFolder) => {
+    if (!adapter.projects.deleteFolder) return;
+    const confirmed = window.confirm(
+      `Mover a pasta "${folder.name}" para a lixeira do Cofre (.trash)? Os projetos dentro dela continuarão disponíveis sem pasta.`
+    );
+    if (!confirmed) return;
+    const res = await adapter.projects.deleteFolder(folder.id);
+    if (res.ok) {
+      if (folderFilter === folder.id) setFolderFilter('all');
+      void loadProjects();
+    }
+  };
+
+  const handleMoveProjectFolder = async (projectId: string, folderId: string | null) => {
+    if (!adapter.projects.moveToFolder) return;
+    const res = await adapter.projects.moveToFolder({ projectId, folderId });
+    if (res.ok) {
+      void loadProjects();
+    }
+  };
+
+  const handleUpdateProjectDimensao = async (projectId: string, dimensao: string | null) => {
+    const res = await adapter.projects.updateMeta({
+      projectId,
+      dimensao: dimensao?.trim() || null,
+    });
+    if (res.ok) {
+      void loadProjects();
     }
   };
 
   const handlePromoteDraft = async (payload: StudioPromoteDraftPayload) => {
+    if (!organizationId) {
+      return { ok: false, error: 'Selecione uma organização para promover este rascunho.' };
+    }
     const res = await adapter.projects.createFromDraft({
       organizationId,
       orgSlug,
@@ -149,10 +328,10 @@ export function StudioOrgProjectsHub({
       return { ok: false, error: res.error || 'Falha ao promover rascunho.' };
     }
     if (payload.releaseDraftSlot) {
-      deleteDraftSlot(payload.draft.slotIndex);
+      studio?.deleteDraftSlot(payload.draft.slotIndex);
     }
     onClearPromotingDraft?.();
-    openProject(res.project.id);
+    handleOpenProject(res.project.id);
     return { ok: true };
   };
 
@@ -163,24 +342,28 @@ export function StudioOrgProjectsHub({
           <span className="material-symbols-outlined text-[20px] text-[var(--accent-primary-text)]">view_kanban</span>
           <div>
             <h2 className="text-xs sm:text-sm font-black uppercase tracking-wider text-fg">
-              Projetos da Organização
+              {isPersonal ? 'Projetos Pessoais' : 'Projetos da Organização'}
             </h2>
             <p className="text-[10px] text-fg-muted">
-              Visível para toda a equipe • Da sugestão até a aprovação final
+              {isPersonal
+                ? 'Isolados no seu Cofre pessoal • Pastas, branches e dimensões'
+                : 'Visível para toda a equipe • Da sugestão até a aprovação final'}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-1.5 flex-wrap text-xs">
-          <button
-            type="button"
-            onClick={() => setDriveOpen(true)}
-            className="px-2.5 py-1.5 rounded-xl border border-border-subtle text-fg-secondary hover:text-fg hover:bg-surface-hover font-bold cursor-pointer flex items-center gap-1"
-          >
-            <span className="material-symbols-outlined text-[15px]">folder_shared</span>
-            <span>Drive da Org</span>
-          </button>
-          {caps?.canViewAllDrafts && (
+          {!isPersonal && (
+            <button
+              type="button"
+              onClick={() => setDriveOpen(true)}
+              className="px-2.5 py-1.5 rounded-xl border border-border-subtle text-fg-secondary hover:text-fg hover:bg-surface-hover font-bold cursor-pointer flex items-center gap-1"
+            >
+              <span className="material-symbols-outlined text-[15px]">folder_shared</span>
+              <span>Drive da Org</span>
+            </button>
+          )}
+          {!isPersonal && caps?.canViewAllDrafts && (
             <button
               type="button"
               onClick={() => setSupervisorOpen(true)}
@@ -192,6 +375,14 @@ export function StudioOrgProjectsHub({
           )}
           <button
             type="button"
+            onClick={() => setFolderFormOpen((v) => !v)}
+            className="px-2.5 py-1.5 rounded-xl border border-border-subtle text-fg-secondary hover:text-fg hover:bg-surface-hover font-bold cursor-pointer flex items-center gap-1"
+          >
+            <span className="material-symbols-outlined text-[15px]">create_new_folder</span>
+            <span>+ Pasta</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setCreateOpen((v) => !v)}
             className="px-3 py-1.5 rounded-xl bg-accent-primary text-on-accent-primary hover:bg-accent-primary-hover font-bold cursor-pointer"
           >
@@ -199,6 +390,59 @@ export function StudioOrgProjectsHub({
           </button>
         </div>
       </div>
+
+      {/* Formulário Rápido de Nova Pasta */}
+      {folderFormOpen && (
+        <form
+          onSubmit={handleCreateFolder}
+          className="py-2.5 px-3 rounded-xl backdrop-card-inner border border-border-subtle space-y-2 text-xs"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <input
+              type="text"
+              value={folderName}
+              onChange={(e) => setFolderName(e.target.value)}
+              placeholder="Nome da pasta..."
+              className="px-3 py-1.5 rounded-lg bg-surface border border-border-subtle text-fg"
+            />
+            <select
+              value={folderParentId}
+              onChange={(e) => setFolderParentId(e.target.value)}
+              className="px-2.5 py-1.5 rounded-lg bg-surface border border-border-subtle text-fg"
+            >
+              <option value="">Raiz (sem pasta pai)</option>
+              {folders.map((f) => (
+                <option key={f.id} value={f.id}>
+                  Dentro de: {f.name}
+                </option>
+              ))}
+            </select>
+            <input
+              type="text"
+              value={folderDimensao}
+              onChange={(e) => setFolderDimensao(e.target.value)}
+              placeholder="Dimensão (opcional, ex.: Física, Arte)..."
+              className="px-3 py-1.5 rounded-lg bg-surface border border-border-subtle text-fg"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setFolderFormOpen(false)}
+              className="px-2.5 py-1 rounded-lg border border-border-subtle text-fg-muted hover:text-fg cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={savingFolder || !folderName.trim()}
+              className="px-3 py-1 rounded-lg bg-accent-primary text-on-accent-primary font-bold cursor-pointer disabled:opacity-50"
+            >
+              {savingFolder ? 'Criando...' : 'Criar Pasta'}
+            </button>
+          </div>
+        </form>
+      )}
 
       {/* Formulário Rápido de Novo Projeto */}
       {createOpen && (
@@ -252,28 +496,51 @@ export function StudioOrgProjectsHub({
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2 flex-wrap">
               <select
-                value={newSubteamId}
-                onChange={(e) => setNewSubteamId(e.target.value)}
+                value={newFolderId}
+                onChange={(e) => setNewFolderId(e.target.value)}
                 className="px-3 py-1.5 rounded-lg backdrop-card-inner border border-border-subtle text-fg"
               >
-                <option value="">Geral da Organização</option>
-                {subteams.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
+                <option value="">Sem pasta (Raiz)</option>
+                {folders.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    Pasta: {f.name}
                   </option>
                 ))}
               </select>
-              <select
-                value={newVisibility}
-                onChange={(e) => setNewVisibility(e.target.value as ProjectVisibility)}
-                className="px-3 py-1.5 rounded-lg backdrop-card-inner border border-border-subtle text-fg"
-              >
-                <option value="org">Visível para toda a org</option>
-                <option value="subteam">Apenas a subequipe</option>
-                <option value="admin_only">Apenas admins</option>
-              </select>
-              {newVisibility === 'subteam' && !newSubteamId && (
-                <span className="text-warning text-xs">Selecione uma subequipe</span>
+              <input
+                type="text"
+                value={newDimensao}
+                onChange={(e) => setNewDimensao(e.target.value)}
+                placeholder="Dimensão (opcional)..."
+                className="px-3 py-1.5 rounded-lg backdrop-card-inner border border-border-subtle text-fg w-40"
+              />
+              {!isPersonal && (
+                <>
+                  <select
+                    value={newSubteamId}
+                    onChange={(e) => setNewSubteamId(e.target.value)}
+                    className="px-3 py-1.5 rounded-lg backdrop-card-inner border border-border-subtle text-fg"
+                  >
+                    <option value="">Geral da Organização</option>
+                    {subteams.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={newVisibility}
+                    onChange={(e) => setNewVisibility(e.target.value as ProjectVisibility)}
+                    className="px-3 py-1.5 rounded-lg backdrop-card-inner border border-border-subtle text-fg"
+                  >
+                    <option value="org">Visível para toda a org</option>
+                    <option value="subteam">Apenas a subequipe</option>
+                    <option value="admin_only">Apenas admins</option>
+                  </select>
+                  {newVisibility === 'subteam' && !newSubteamId && (
+                    <span className="text-warning text-xs">Selecione uma subequipe</span>
+                  )}
+                </>
               )}
             </div>
             <div className="flex gap-2">
@@ -296,27 +563,188 @@ export function StudioOrgProjectsHub({
         </form>
       )}
 
+      {/* Barra de Pastas + Filtro Rápido por Dimensão */}
+      {(folders.length > 0 || availableDimensoes.length > 0) && (
+        <div className="space-y-2 py-1">
+          {folders.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setFolderFilter('all')}
+                className={`px-2.5 py-1 rounded-lg border cursor-pointer transition-colors ${
+                  folderFilter === 'all'
+                    ? 'border-accent-primary bg-accent-primary/15 text-[var(--accent-primary-text)] font-bold'
+                    : 'border-border-subtle text-fg-muted hover:text-fg'
+                }`}
+              >
+                Todas as pastas
+              </button>
+              <button
+                type="button"
+                onClick={() => setFolderFilter('none')}
+                className={`px-2.5 py-1 rounded-lg border cursor-pointer transition-colors ${
+                  folderFilter === 'none'
+                    ? 'border-accent-primary bg-accent-primary/15 text-[var(--accent-primary-text)] font-bold'
+                    : 'border-border-subtle text-fg-muted hover:text-fg'
+                }`}
+              >
+                Sem pasta
+              </button>
+              {filteredFolders.map((f) =>
+                editingFolderId === f.id ? (
+                  <span
+                    key={f.id}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-accent-primary bg-surface"
+                  >
+                    <input
+                      type="text"
+                      value={editingFolderName}
+                      onChange={(e) => setEditingFolderName(e.target.value)}
+                      className="w-24 px-1.5 py-0.5 text-[11px] bg-transparent border-b border-border-subtle text-fg focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={editingFolderDimensao}
+                      onChange={(e) => setEditingFolderDimensao(e.target.value)}
+                      placeholder="Dimensão"
+                      className="w-20 px-1.5 py-0.5 text-[11px] bg-transparent border-b border-border-subtle text-fg focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveEditFolder(f.id)}
+                      className="text-emerald-600 dark:text-emerald-400 font-bold cursor-pointer px-1"
+                      title="Salvar"
+                    >
+                      ✓
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingFolderId(null)}
+                      className="text-fg-muted hover:text-fg cursor-pointer px-1"
+                      title="Cancelar"
+                    >
+                      ✕
+                    </button>
+                  </span>
+                ) : (
+                  <div
+                    key={f.id}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border transition-colors ${
+                      folderFilter === f.id
+                        ? 'border-accent-primary bg-accent-primary/15 text-[var(--accent-primary-text)] font-bold'
+                        : 'border-border-subtle text-fg-secondary hover:text-fg hover:bg-surface-hover'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setFolderFilter(folderFilter === f.id ? 'all' : f.id)}
+                      className="inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-[14px]">folder</span>
+                      <span>{f.name}</span>
+                      {f.dimensao && (
+                        <span className="px-1.5 py-0.2 rounded bg-accent-secondary/15 text-[var(--accent-secondary-text)] text-[9px] font-bold">
+                          {f.dimensao}
+                        </span>
+                      )}
+                      {f.vault_sync_status === 'pending' && (
+                        <span className="text-[9px] text-amber-500" title="Sincronização pendente no Cofre">
+                          •
+                        </span>
+                      )}
+                    </button>
+                    <StudioTagPicker
+                      entityType="folder"
+                      entityId={f.id}
+                      entityLabel={f.name}
+                      organizationId={organizationId}
+                      initialTags={folderTagsMap[f.id] || []}
+                      onTagsChange={(next) => setFolderTagsMap((prev) => ({ ...prev, [f.id]: next }))}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingFolderId(f.id);
+                        setEditingFolderName(f.name);
+                        setEditingFolderDimensao(f.dimensao || '');
+                      }}
+                      className="text-[10px] text-fg-muted hover:text-fg cursor-pointer pl-1"
+                      title="Renomear pasta ou editar Dimensão"
+                    >
+                      ✎
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteFolder(f)}
+                      className="text-[10px] text-fg-muted hover:text-red-500 cursor-pointer"
+                      title="Mover pasta para lixeira do Cofre"
+                    >
+                      ×
+                    </button>
+                  </div>
+                )
+              )}
+            </div>
+          )}
+
+          {availableDimensoes.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-fg-muted mr-1">
+                Dimensão:
+              </span>
+              <button
+                type="button"
+                onClick={() => setDimensaoFilter('')}
+                className={`px-2 py-0.5 rounded-full border cursor-pointer transition-colors ${
+                  !dimensaoFilter
+                    ? 'border-accent-secondary bg-accent-secondary/20 text-[var(--accent-secondary-text)] font-bold'
+                    : 'border-border-subtle text-fg-muted hover:text-fg'
+                }`}
+              >
+                Todas
+              </button>
+              {availableDimensoes.map((dim) => (
+                <button
+                  key={dim}
+                  type="button"
+                  onClick={() => setDimensaoFilter(dimensaoFilter === dim ? '' : dim)}
+                  className={`px-2 py-0.5 rounded-full border cursor-pointer transition-colors ${
+                    dimensaoFilter === dim
+                      ? 'border-accent-secondary bg-accent-secondary/20 text-[var(--accent-secondary-text)] font-bold'
+                      : 'border-border-subtle text-fg-muted hover:text-fg'
+                  }`}
+                >
+                  {dim}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Filtros */}
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <input
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Buscar projetos..."
+          placeholder="Buscar projetos e pastas..."
           className="px-3 py-1.5 rounded-lg backdrop-card-inner border border-border-subtle text-fg flex-1 min-w-[160px]"
         />
-        <select
-          value={subteamFilter}
-          onChange={(e) => setSubteamFilter(e.target.value)}
-          className="px-2.5 py-1.5 rounded-lg backdrop-card-inner border border-border-subtle text-fg"
-        >
-          <option value="">Todas Subequipes</option>
-          {subteams.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-        </select>
+        {!isPersonal && (
+          <select
+            value={subteamFilter}
+            onChange={(e) => setSubteamFilter(e.target.value)}
+            className="px-2.5 py-1.5 rounded-lg backdrop-card-inner border border-border-subtle text-fg"
+          >
+            <option value="">Todas Subequipes</option>
+            {subteams.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        )}
         <button
           type="button"
           onClick={() => setOnlyPendingApproval((v) => !v)}
@@ -380,20 +808,70 @@ export function StudioOrgProjectsHub({
                     <div className="text-[11px] text-fg-muted py-2">Vazio</div>
                   ) : (
                     colItems.map((p) => (
-                      <button
+                      <div
                         key={p.id}
-                        type="button"
-                        onClick={() => openProject(p.id)}
-                        className="w-full text-left p-2.5 rounded-xl backdrop-card-inner border border-border-subtle hover:border-accent-primary hover:bg-surface-hover transition-colors cursor-pointer space-y-1 text-xs"
+                        className="w-full text-left p-2.5 rounded-xl backdrop-card-inner border border-border-subtle hover:border-accent-primary hover:bg-surface-hover transition-colors space-y-1.5 text-xs"
                       >
-                        <div className="font-bold text-fg line-clamp-2">{p.title}</div>
-                        <div className="flex justify-between items-center text-[10px] text-fg-muted">
-                          <span>{p.subteam_name || 'Geral'}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenProject(p.id)}
+                          className="w-full text-left font-bold text-fg line-clamp-2 cursor-pointer"
+                        >
+                          {p.title}
+                        </button>
+                        <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                          {p.dimensao && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-accent-secondary/15 text-[var(--accent-secondary-text)] font-bold">
+                              {p.dimensao}
+                            </span>
+                          )}
+                          {p.folder_id && foldersById.get(p.folder_id) && (
+                            <span className="px-1.5 py-0.5 rounded bg-surface border border-border-subtle text-fg-muted">
+                              📁 {foldersById.get(p.folder_id)?.name}
+                            </span>
+                          )}
+                        </div>
+                        <StudioTagPicker
+                          entityType="project"
+                          entityId={p.id}
+                          entityLabel={p.title}
+                          organizationId={organizationId}
+                          initialTags={projectTagsMap[p.id] || []}
+                          onTagsChange={(next) => setProjectTagsMap((prev) => ({ ...prev, [p.id]: next }))}
+                        />
+                        <div className="flex justify-between items-center gap-1 text-[10px] text-fg-muted">
+                          <span>{isPersonal ? 'Pessoal' : p.subteam_name || 'Geral'}</span>
                           <span>
                             {p.open_branches_count} br • {p.open_comments_count} com
                           </span>
                         </div>
-                      </button>
+                        <div className="flex items-center gap-1 pt-1 border-t border-border-subtle/60">
+                          <select
+                            aria-label="Mover projeto para pasta"
+                            value={p.folder_id || ''}
+                            onChange={(e) => void handleMoveProjectFolder(p.id, e.target.value || null)}
+                            className="flex-1 min-w-0 px-1.5 py-0.5 rounded bg-surface border border-border-subtle text-[10px] text-fg-muted"
+                          >
+                            <option value="">Sem pasta</option>
+                            {folders.map((f) => (
+                              <option key={f.id} value={f.id}>
+                                📁 {f.name}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = window.prompt('Dimensão do projeto (vazio para limpar):', p.dimensao || '');
+                              if (next !== null) void handleUpdateProjectDimensao(p.id, next);
+                            }}
+                            title="Definir Dimensão"
+                            className="px-1.5 py-0.5 rounded border border-border-subtle text-[10px] text-fg-muted hover:text-fg cursor-pointer shrink-0"
+                          >
+                            #Dim
+                          </button>
+                        </div>
+                      </div>
                     ))
                   )}
                 </div>
@@ -412,7 +890,7 @@ export function StudioOrgProjectsHub({
               <button
                 key={p.id}
                 type="button"
-                onClick={() => openProject(p.id)}
+                onClick={() => handleOpenProject(p.id)}
                 className="w-full text-left py-2.5 px-1 hover:bg-surface-hover/50 flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer"
               >
                 <div className="min-w-0">
@@ -430,18 +908,22 @@ export function StudioOrgProjectsHub({
         </div>
       )}
 
-      <StudioSupervisorDraftsDrawer
-        isOpen={supervisorOpen}
-        orgSlug={orgSlug}
-        onClose={() => setSupervisorOpen(false)}
-      />
+      {!isPersonal && organizationId && (
+        <>
+          <StudioSupervisorDraftsDrawer
+            isOpen={supervisorOpen}
+            orgSlug={orgSlug}
+            onClose={() => setSupervisorOpen(false)}
+          />
 
-      <StudioProjectDriveDrawer
-        isOpen={driveOpen}
-        onClose={() => setDriveOpen(false)}
-        organizationId={organizationId}
-        orgSlug={orgSlug}
-      />
+          <StudioProjectDriveDrawer
+            isOpen={driveOpen}
+            onClose={() => setDriveOpen(false)}
+            organizationId={organizationId}
+            orgSlug={orgSlug}
+          />
+        </>
+      )}
 
       <StudioPromoteDraftModal
         isOpen={Boolean(promotingDraft)}

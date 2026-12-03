@@ -1,3 +1,4 @@
+-- Este programa é um software livre (Licença AGPLv3)
 -- Migration 23: Fix 1 (Phantom Members FK) & Fix 2 (Platform Admin Seed)
 
 -- Fix 1: Remover dinamicamente qualquer FK existente em organization_members(user_id)

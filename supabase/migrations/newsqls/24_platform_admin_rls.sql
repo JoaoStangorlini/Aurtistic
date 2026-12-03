@@ -1,3 +1,4 @@
+-- Este programa é um software livre (Licença AGPLv3)
 -- Migration 24: Platform Admin RLS, archived_at em organizations e RPC de busca de usuários
 
 -- 1. Coluna de arquivamento em public.organizations

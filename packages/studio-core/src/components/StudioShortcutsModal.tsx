@@ -71,7 +71,7 @@ export default function StudioShortcutsModal({ open, onClose }: StudioShortcutsM
       className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label="Atalhos de teclado do Studio"
+      aria-label="Atalhos de teclado do Designer"
       onClick={onClose}
     >
       <div
@@ -84,7 +84,7 @@ export default function StudioShortcutsModal({ open, onClose }: StudioShortcutsM
               <span className="material-symbols-outlined text-[18px]">keyboard</span>
             </span>
             <div>
-              <h2 className="text-sm font-black uppercase tracking-wider text-white">Atalhos do Studio</h2>
+              <h2 className="text-sm font-black uppercase tracking-wider text-white">Atalhos do Designer</h2>
               <p className="text-[11px] text-white/55">Pressione <kbd className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-[#FFCC00]">?</kbd> a qualquer momento para abrir ou fechar.</p>
             </div>
           </div>

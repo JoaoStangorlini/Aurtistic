@@ -3,8 +3,10 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import { useStudio } from './StudioContext';
+import { useStudioHostAdapter } from '../host-adapter';
 import { StudioDesignAssistant } from './StudioDesignAssistant';
 import { StudioHelpTooltip } from './StudioHelpTooltip';
+import { StudioTransferModal } from './StudioTransferModal';
 import type { StudioGuideOverlayMode } from './types';
 
 const SUBMENU_21_GUIDES: { id: StudioGuideOverlayMode; label: string; icon: string; desc: string }[] = [
@@ -19,7 +21,7 @@ const SUBMENU_22_GOLDEN: { id: StudioGuideOverlayMode; label: string; icon: stri
   { id: 'golden_grid', label: 'Grade Harmônica φ', icon: 'view_quilt', desc: 'Divisão áurea 38.2% / 61.8%' },
 ];
 
-export function StudioTopActionBar() {
+export function StudioTopActionBar({ onOpenWorkspacePrefs }: { onOpenWorkspacePrefs?: () => void } = {}) {
   const {
     isHandTool,
     setIsHandTool,
@@ -28,12 +30,8 @@ export function StudioTopActionBar() {
     resetViewport,
     snapEnabled,
     setSnapEnabled,
-    canUndo,
-    canRedo,
     historyPast,
     historyFuture,
-    undo,
-    redo,
     jumpToHistory,
     compareMode,
     setCompareMode,
@@ -49,12 +47,36 @@ export function StudioTopActionBar() {
     setShowCompositionTips,
     helpMode,
     setHelpMode,
+    activeProjectId,
+    setActiveProjectId,
+    activeDraftId,
+    activeDraftSlot,
+    setActiveDraftSlot,
+    draftTitle,
+    slides,
+    aspectRatio,
+    organizationId,
+    orgSlug,
   } = useStudio();
 
   const [barPos, setBarPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isDraggingBar, setIsDraggingBar] = useState(false);
   type ActiveTopPopover = 'none' | 'guides' | 'more' | 'timeline' | 'wcag';
   const [activePopover, setActivePopover] = useState<ActiveTopPopover>('none');
+  const adapter = useStudioHostAdapter();
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [availableProjects, setAvailableProjects] = useState<Array<{ id: string; title: string }>>([]);
+
+  useEffect(() => {
+    if (!transferOpen || !organizationId || !adapter.projects?.listOrgProjects) return;
+    let active = true;
+    void adapter.projects.listOrgProjects(organizationId).then((list: Array<{ id: string; title: string }>) => {
+      if (active) setAvailableProjects(list);
+    });
+    return () => {
+      active = false;
+    };
+  }, [transferOpen, organizationId, adapter.projects]);
 
   const dragOriginRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -63,16 +85,23 @@ export function StudioTopActionBar() {
   const wasActiveOnDownRef = useRef<boolean>(false);
   const isHoldingOriginalRef = useRef<boolean>(false);
 
-  // Fecha menus de guias/Mais/WCAG/Timeline ao clicar fora
+  // Fecha menus de guias/Mais/WCAG/Timeline ao clicar/tocar fora ou pressionar Escape
   useEffect(() => {
     if (activePopover === 'none') return;
-    const handleOutside = (e: MouseEvent) => {
+    const handleOutside = (e: PointerEvent) => {
       if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
         setActivePopover('none');
       }
     };
-    window.addEventListener('mousedown', handleOutside);
-    return () => window.removeEventListener('mousedown', handleOutside);
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setActivePopover('none');
+    };
+    window.addEventListener('pointerdown', handleOutside);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      window.removeEventListener('pointerdown', handleOutside);
+      window.removeEventListener('keydown', handleEsc);
+    };
   }, [activePopover]);
 
   // Scroll horizontal suave por roda do mouse no feed quando houver overflow (sem interferir no zoom do palco)
@@ -225,28 +254,6 @@ export function StudioTopActionBar() {
           </div>
         )}
 
-        <span className="h-4 w-px bg-border-subtle" />
-
-        {/* Histórico Undo / Redo (Commit Only) */}
-        <button
-          type="button"
-          onClick={undo}
-          disabled={!canUndo}
-          title="Desfazer (Ctrl+Z)"
-          className="inline-flex items-center justify-center p-1.5 rounded-xl text-fg-secondary hover:text-fg hover:bg-surface-hover disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
-        >
-          <span className="material-symbols-outlined text-[16px]">undo</span>
-        </button>
-        <button
-          type="button"
-          onClick={redo}
-          disabled={!canRedo}
-          title="Refazer (Ctrl+Shift+Z)"
-          className="inline-flex items-center justify-center p-1.5 rounded-xl text-fg-secondary hover:text-fg hover:bg-surface-hover disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer shrink-0"
-        >
-          <span className="material-symbols-outlined text-[16px]">redo</span>
-        </button>
-
         <span className="h-4 w-px bg-border-subtle shrink-0" />
 
         {/* Comparador Antes / Depois (Clique rápido = toggle; Segurar >=220ms = restaura ao soltar) */}
@@ -370,6 +377,61 @@ export function StudioTopActionBar() {
             </span>
             <button
               type="button"
+              onClick={() => {
+                setActivePopover('none');
+                setTransferOpen(true);
+              }}
+              className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-left text-[11px] font-bold hover:bg-surface-hover cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[16px] text-indigo-400">drive_file_move</span>
+              <span>Mover / Copiar</span>
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                setActivePopover('none');
+                if (adapter.projects?.transferAsset) {
+                  await adapter.projects.transferAsset({
+                    mode: 'copy',
+                    source: activeProjectId
+                      ? { type: 'project', projectId: activeProjectId }
+                      : {
+                          type: 'draft',
+                          draftId: activeDraftId || String(activeDraftSlot || 1),
+                          draftSnapshot: {
+                            id: activeDraftId || String(activeDraftSlot || 1),
+                            slotIndex: activeDraftSlot || 1,
+                            title: draftTitle || 'Rascunho atual',
+                            aspectRatio,
+                            slides,
+                            updatedAt: new Date().toISOString(),
+                          },
+                        },
+                    destination: activeProjectId && organizationId && orgSlug
+                      ? {
+                          type: 'project',
+                          organizationId,
+                          orgSlug,
+                          newProjectTitle: `${draftTitle || 'Projeto'} (Cópia)`,
+                          branchMode: 'personal',
+                        }
+                      : {
+                          type: 'draft',
+                          orgSlug: orgSlug ?? null,
+                          title: `${draftTitle || 'Rascunho'} (Cópia)`,
+                        },
+                  });
+                } else {
+                  setTransferOpen(true);
+                }
+              }}
+              className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-left text-[11px] font-bold hover:bg-surface-hover cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[16px] text-emerald-400">content_copy</span>
+              <span>Duplicar</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setActivePopover('timeline')}
               className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left text-[11px] font-bold hover:bg-surface-hover cursor-pointer"
             >
@@ -432,6 +494,19 @@ export function StudioTopActionBar() {
                 {helpMode ? 'ON' : 'OFF'}
               </span>
             </button>
+            {onOpenWorkspacePrefs && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActivePopover('none');
+                  onOpenWorkspacePrefs();
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-left text-[11px] font-bold hover:bg-surface-hover cursor-pointer border-t border-border-subtle mt-1 pt-2"
+              >
+                <span className="material-symbols-outlined text-[16px] text-fg-secondary">tune</span>
+                <span>Preferências do Workspace</span>
+              </button>
+            )}
           </div>
         )}
 
@@ -620,6 +695,49 @@ export function StudioTopActionBar() {
           </div>
         )}
       </div>
+      <StudioTransferModal
+        open={transferOpen}
+        availableProjects={availableProjects}
+        source={
+          activeProjectId
+            ? {
+                type: 'project',
+                id: activeProjectId,
+                title: draftTitle || 'Projeto atual',
+                orgSlug: orgSlug ?? null,
+              }
+            : {
+                type: 'draft',
+                id: activeDraftId || String(activeDraftSlot || 1),
+                title: draftTitle || 'Rascunho atual',
+                slotIndex: activeDraftSlot ?? undefined,
+                orgSlug: orgSlug ?? null,
+                draftSnapshot: {
+                  id: activeDraftId || 'current-editor',
+                  slotIndex: activeDraftSlot || 1,
+                  title: draftTitle || 'Rascunho atual',
+                  aspectRatio,
+                  slides,
+                  editorType: 'imagem',
+                  updatedAt: new Date().toISOString(),
+                },
+              }
+        }
+        organizations={
+          organizationId && orgSlug
+            ? [{ id: organizationId, name: orgSlug, slug: orgSlug }]
+            : []
+        }
+        defaultOrgId={organizationId}
+        onClose={() => setTransferOpen(false)}
+        onSuccess={(res) => {
+          setTransferOpen(false);
+          if (res.targetProjectId && res.targetProjectId !== activeProjectId) {
+            setActiveDraftSlot(null);
+            setActiveProjectId(res.targetProjectId);
+          }
+        }}
+      />
     </div>
   );
 }

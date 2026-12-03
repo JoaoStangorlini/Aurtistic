@@ -520,12 +520,45 @@ export async function rehydrateStudioDraftAction(
       layers: await Promise.all(slide.layers.map(async (layer) => {
         if (layer.type !== 'image') return layer;
         const img = layer as import('@/components/organizacoes/studio/types').StudioImageLayer;
-        const ref = img.vaultRef;
-        const relPath = ref?.relativePath || img.vaultRelativePath;
-        if (!relPath) return img;
+        const rehydratedMasks = Array.isArray(img.masks)
+          ? await Promise.all(
+              img.masks.map(async (m) => {
+                if (!m.vaultRelativePath || m.vaultRelativePath.startsWith('http')) return m;
+                try {
+                  const isOrgAssetPath = m.vaultRelativePath.startsWith('.studio-assets/');
+                  const mScope =
+                    isOrgAssetPath && resolvedOrgId
+                      ? 'org'
+                      : m.vaultRef?.scopeType || (m.vaultRef?.organizationId || resolvedOrgId ? 'org' : 'user');
+                  const mOrgId = isOrgAssetPath && resolvedOrgId ? resolvedOrgId : m.vaultRef?.organizationId || resolvedOrgId;
+                  const mOrgSlug = normalizeVaultSlug(m.vaultRef?.orgSlug || normalizedOrgSlug);
+                  if (mScope === 'org' && !(await checkOrgMembership(mOrgId))) return m;
+                  const mSigned = signEdgeTenantTicket({
+                    userId,
+                    scopeType: mScope,
+                    orgSlug: mScope === 'org' ? mOrgSlug : undefined,
+                    organizationId: mScope === 'org' ? mOrgId : undefined,
+                    role: 'member',
+                    purpose: 'public_media',
+                    allowedPaths: [m.vaultRelativePath],
+                    readOnly: true,
+                    allowDownload: true,
+                    ttlMs: 24 * 60 * 60 * 1000,
+                  });
+                  return { ...m, resolvedUrl: buildTenantStreamUrl(m.vaultRelativePath, mSigned.ticket) };
+                } catch {
+                  return m;
+                }
+              })
+            )
+          : img.masks;
+        const imgWithMasks = rehydratedMasks !== img.masks ? { ...img, masks: rehydratedMasks } : img;
+        const ref = imgWithMasks.vaultRef;
+        const relPath = ref?.relativePath || imgWithMasks.vaultRelativePath;
+        if (!relPath) return imgWithMasks;
 
         if (relPath.startsWith('http') || relPath.startsWith('/galeria') || relPath.startsWith('/show') || relPath.startsWith('/Logo')) {
-          return { ...img, resolvedUrl: relPath, src: relPath };
+          return { ...imgWithMasks, resolvedUrl: relPath, src: relPath };
         }
 
         try {
@@ -607,7 +640,7 @@ export async function rehydrateStudioDraftAction(
               ttlMs: 24 * 60 * 60 * 1000,
             });
             const streamUrl = buildTenantStreamUrl(physicalPath, signed.ticket);
-            return { ...img, resolvedUrl: streamUrl, src: streamUrl };
+            return { ...imgWithMasks, resolvedUrl: streamUrl, src: streamUrl };
           }
 
           const isSupervisorUserScope = Boolean(
@@ -626,9 +659,9 @@ export async function rehydrateStudioDraftAction(
             ttlMs: isSupervisorUserScope ? 15 * 60 * 1000 : 24 * 60 * 60 * 1000,
           });
           const streamUrl = buildTenantStreamUrl(relPath, signed.ticket);
-          return { ...img, resolvedUrl: streamUrl, src: streamUrl };
+          return { ...imgWithMasks, resolvedUrl: streamUrl, src: streamUrl };
         } catch {
-          return img;
+          return imgWithMasks;
         }
       })),
     })));

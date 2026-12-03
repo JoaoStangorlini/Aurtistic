@@ -138,7 +138,7 @@ export default async function RootLayout({
 
   if (user?.id === 'f2f1e6c9-a178-433f-9d87-37d6ce7ec94e') {
     userRole = 'ADM';
-    targetHref = '/servidor';
+    targetHref = '/studio';
   } else if (
     user?.id === '7dcfe172-1cf0-4389-9abd-f340b1408386' ||
     user?.id === 'fb12ee7b-da8f-4b80-ac5c-3b8d478047d2' ||

@@ -136,6 +136,7 @@ export function BulkEditModal({ isOpen, onClose, taskIds, tasks, onSuccess, uniq
   };
 
   const statusOptions = getColumnOptions('status', [
+    { label: 'Rascunho', value: 'rascunho' },
     { label: 'Não iniciada', value: 'não iniciada' },
     { label: 'Em progresso', value: 'em progresso' },
     { label: 'Falta testar', value: 'falta testar' },

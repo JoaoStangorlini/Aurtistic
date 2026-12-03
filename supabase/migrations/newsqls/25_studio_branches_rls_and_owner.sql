@@ -1,3 +1,4 @@
+-- Este programa é um software livre (Licença AGPLv3)
 -- Migration 25: Branch-per-User no Studio (owner_user_id, assigned_to_member_id, branch_description e RLS)
 
 -- 1. Função helper: verifica se o usuário autenticado é admin/owner da org do projeto (ou platform global admin)

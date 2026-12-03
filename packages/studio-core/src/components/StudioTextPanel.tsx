@@ -5,18 +5,20 @@ import React, { useState } from 'react';
 import { useStudio } from './StudioContext';
 import type { StudioTextLayer, StudioMathLayer } from './types';
 import { useOrganizationBrand } from './OrganizationBrandProvider';
+import { getOrgQuickSwatches } from '../lib/org-brand-tokens';
 import { StudioTextPresetsSection } from './StudioTextPresetsSection';
 import { StudioProColorPicker } from './StudioProColorPicker';
 import { StudioLiveSlider } from './StudioLiveSlider';
 import { StudioHelpTooltip } from './StudioHelpTooltip';
 
-type TextSubTab = 'content' | 'typography' | 'style' | 'spacing';
+type TextSubTab = 'content' | 'typography' | 'style' | 'spacing' | 'formulas';
 
 const TEXT_SUBTABS: { id: TextSubTab; label: string; icon: string; helpKey: string }[] = [
-  { id: 'content', label: 'Conteúdo', icon: 'edit_note', helpKey: 'text.content' },
-  { id: 'typography', label: 'Tipografia', icon: 'text_fields', helpKey: 'text.typography' },
+  { id: 'content', label: 'Texto', icon: 'edit_note', helpKey: 'text.content' },
+  { id: 'typography', label: 'Fonte', icon: 'text_fields', helpKey: 'text.typography' },
   { id: 'style', label: 'Estilo', icon: 'palette', helpKey: 'text.style' },
   { id: 'spacing', label: 'Espaço', icon: 'format_line_spacing', helpKey: 'text.spacing' },
+  { id: 'formulas', label: 'Fórmulas', icon: 'functions', helpKey: 'text.latexPresets' },
 ];
 
 const EVENT_VARIABLES = ['DATA', 'HORARIO', 'LOCAL', 'PALESTRANTE'];
@@ -393,55 +395,29 @@ export function StudioTextPanel() {
                 placeholder="Digite texto, **Markdown** ou $LaTeX$..."
               />
 
-              {/* Bloco 1: Atalhos Manuais (cursor posicionado dentro, preservando foco) */}
-              <div className="space-y-1">
-                <span className="text-[10px] font-black uppercase tracking-wider text-fg-muted flex items-center gap-1.5">
-                  <span>1. Atalhos Manuais</span>
-                  <StudioHelpTooltip helpKey="text.manualShortcuts" />
-                </span>
-                <div className="flex flex-wrap gap-1">
-                  {MANUAL_SHORTCUTS.map((sc) => (
-                    <button
-                      key={sc.label}
-                      type="button"
-                      title={sc.title}
-                      onPointerDown={preventFocusLoss}
-                      onMouseDown={preventFocusLoss}
-                      onClick={() => insertTextSnippet(sc.prefix, sc.suffix, '')}
-                      className="px-2 py-0.5 rounded bg-surface border border-border-subtle hover:border-[#FFCC00] text-[10px] font-mono font-bold text-fg cursor-pointer"
-                    >
-                      {sc.label}
-                    </button>
-                  ))}
-                </div>
+              {/* Placeholders Dinâmicos */}
+              <div className="flex flex-wrap gap-1 pt-1 border-t border-border-subtle">
+                {EVENT_VARIABLES.map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    onPointerDown={preventFocusLoss}
+                    onMouseDown={preventFocusLoss}
+                    onClick={() => insertTextSnippet(`{${v}}`, '', '')}
+                    className="px-2 py-0.5 rounded bg-surface border border-border-subtle text-fg-muted text-[10px] font-mono hover:text-fg cursor-pointer"
+                  >
+                    +{`{${v}}`}
+                  </button>
+                ))}
               </div>
+            </div>
+          )}
 
-              {/* Bloco 2: Comandos Markdown & Tags IDV */}
-              <div className="space-y-1">
-                <span className="text-[10px] font-black uppercase tracking-wider text-fg-muted flex items-center gap-1.5">
-                  <span>2. Comandos Markdown</span>
-                  <StudioHelpTooltip helpKey="text.markdown" />
-                </span>
-                <div className="flex flex-wrap gap-1">
-                  {MARKDOWN_COMMANDS.map((cmd) => (
-                    <button
-                      key={cmd.label}
-                      type="button"
-                      onPointerDown={preventFocusLoss}
-                      onMouseDown={preventFocusLoss}
-                      onClick={() => insertTextSnippet(cmd.prefix || '', cmd.suffix || '', cmd.placeholder || '', cmd.linePrefix)}
-                      className="px-2 py-0.5 rounded bg-surface-hover border border-border-subtle hover:border-[#FFCC00] text-[10px] font-semibold text-fg-secondary hover:text-fg cursor-pointer"
-                    >
-                      {cmd.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Bloco 3: Equações LaTeX & Física */}
+          {subTab === 'formulas' && (
+            <div className="space-y-2">
               <div className="space-y-1.5">
                 <span className="text-[10px] font-black uppercase tracking-wider text-fg-muted flex items-center gap-1.5">
-                  <span>3. Equações LaTeX & Física</span>
+                  <span>Equações LaTeX & Física</span>
                   <StudioHelpTooltip helpKey="text.latexPresets" />
                 </span>
                 <div className="flex flex-wrap gap-1">
@@ -472,22 +448,6 @@ export function StudioTextPanel() {
                     </button>
                   ))}
                 </div>
-              </div>
-
-              {/* Placeholders Dinâmicos */}
-              <div className="flex flex-wrap gap-1 pt-1 border-t border-border-subtle">
-                {EVENT_VARIABLES.map((v) => (
-                  <button
-                    key={v}
-                    type="button"
-                    onPointerDown={preventFocusLoss}
-                    onMouseDown={preventFocusLoss}
-                    onClick={() => insertTextSnippet(`{${v}}`, '', '')}
-                    className="px-2 py-0.5 rounded bg-surface border border-border-subtle text-fg-muted text-[10px] font-mono hover:text-fg cursor-pointer"
-                  >
-                    +{`{${v}}`}
-                  </button>
-                ))}
               </div>
             </div>
           )}
@@ -600,6 +560,37 @@ export function StudioTextPanel() {
                 >
                   {selectedTextLayer.tricolorAuto ? 'Ativo' : 'Ativar'}
                 </button>
+              </div>
+              {/* Cor Rápida 100% IDV + Seletor livre */}
+              <div className="p-2 rounded-xl bg-surface border border-border-subtle space-y-1.5">
+                <span className="text-[10px] font-bold text-fg-secondary block">Cor Rápida (IDV)</span>
+                <div className="flex items-center gap-1 flex-wrap">
+                  {getOrgQuickSwatches(tokens).map((s) => (
+                    <button
+                      key={s.hex}
+                      type="button"
+                      title={`${s.label} (${s.hex})`}
+                      onClick={() => updateLayer(selectedTextLayer.id, { color: s.hex })}
+                      className={`w-5 h-5 rounded-md border cursor-pointer ${
+                        (selectedTextLayer.color || '').toLowerCase() === s.hex.toLowerCase()
+                          ? 'ring-2 ring-[#FFCC00] border-black'
+                          : 'border-white/25'
+                      }`}
+                      style={{ backgroundColor: s.hex }}
+                    />
+                  ))}
+                  <label
+                    title="Seletor livre"
+                    className="w-5 h-5 rounded-md border border-border-subtle bg-surface-hover flex items-center justify-center cursor-pointer overflow-hidden"
+                  >
+                    <input
+                      type="color"
+                      value={selectedTextLayer.color || '#ffffff'}
+                      onChange={(e) => updateLayer(selectedTextLayer.id, { color: e.target.value })}
+                      className="w-6 h-6 border-0 p-0 cursor-pointer bg-transparent"
+                    />
+                  </label>
+                </div>
               </div>
               <button
                 type="button"

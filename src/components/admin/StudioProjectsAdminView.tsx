@@ -1,3 +1,4 @@
+// Este programa é um software livre (Licença AGPLv3)
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';

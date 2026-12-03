@@ -3,6 +3,10 @@
 
 import React, { useMemo } from 'react';
 import {
+  listUserOrganizationsAction,
+  transferStudioAssetAction,
+} from '@/app/(dashboard)/organizacoes/studio-transfer-actions';
+import {
   StudioHostAdapterProvider,
   type StudioCoreHostAdapter,
   type StudioDraft,
@@ -25,13 +29,30 @@ import {
 } from '@/lib/native-bridge';
 import { uploadTenantFileChunked, uploadTenantFileSmart } from '@/lib/edge-client';
 import {
+  listScopeTagsAction,
+  listEntityTagsBatchAction,
+  attachTagToEntityAction,
+  detachTagFromEntityAction,
+} from '@/app/(dashboard)/tags-actions';
+import {
   createStudioMaterialRequestAction,
   createStudioProjectAction,
   createStudioProjectFromDraftAction,
   getStudioProjectDetailAction,
   issueVideoProjectMediaSessionAction,
   listOrgStudioProjectsAction,
+  listStudioProjectsByScopeAction,
+  listStudioFoldersAction,
+  createStudioFolderAction,
+  updateStudioFolderAction,
+  deleteStudioFolderAction,
+  moveStudioProjectToFolderAction,
+  reconcilePendingStudioVaultAction,
   saveProjectCanvasAction,
+  listCanvasBranchesAction,
+  createPersonalCanvasBranchAction,
+  saveCanvasBranchAction,
+  mergeCanvasBranchToMainAction,
   saveProjectHubPostAction,
   saveProjectVideoTimelineAction,
   suggestOrgMethodologyDimensionAction,
@@ -238,13 +259,13 @@ export function useAurtisticStudioAdapter(options?: {
       },
       projects: {
         list: async (orgId) => {
-          const res = await listOrgStudioProjectsAction(orgId);
+          const res = await listStudioProjectsByScopeAction(orgId);
           return {
             ok: res.ok,
             error: res.error,
             projects: (res.projects || []) as unknown as StudioProjectSummary[],
             subteams: (res.subteams || []) as unknown as StudioCoreHostAdapter['projects']['list'] extends (
-              id: string
+              id: string | null
             ) => Promise<infer R>
               ? R extends { subteams?: infer S }
                 ? S
@@ -258,6 +279,19 @@ export function useAurtisticStudioAdapter(options?: {
             >,
           };
         },
+        listOrgProjects: async (orgId) => {
+          const res = await listOrgStudioProjectsAction(orgId);
+          return (res.projects || []).map((p: { id: string; title?: string }) => ({
+            id: String(p.id),
+            title: String(p.title || 'Projeto'),
+          }));
+        },
+        listFolders: async (orgId) => listStudioFoldersAction(orgId),
+        createFolder: async (input) => createStudioFolderAction(input),
+        updateFolder: async (input) => updateStudioFolderAction(input),
+        deleteFolder: async (folderId) => deleteStudioFolderAction(folderId),
+        moveToFolder: async (input) => moveStudioProjectToFolderAction(input),
+        reconcilePendingVault: async (orgId) => reconcilePendingStudioVaultAction(orgId),
         getDetail: async (projectId) => {
           const res = await getStudioProjectDetailAction(projectId);
           return res as unknown as StudioProjectDetailPayload;
@@ -268,6 +302,12 @@ export function useAurtisticStudioAdapter(options?: {
           );
           return res as unknown as ReturnType<StudioCoreHostAdapter['projects']['create']>;
         },
+        listUserOrganizations: async () => listUserOrganizationsAction(),
+        transferAsset: async (input) => transferStudioAssetAction(input),
+        listCanvasBranches: async (projectId) => listCanvasBranchesAction(projectId),
+        createPersonalCanvasBranch: async (projectId) => createPersonalCanvasBranchAction(projectId),
+        saveCanvasBranch: async (input) => saveCanvasBranchAction(input),
+        mergeCanvasBranchToMain: async (input) => mergeCanvasBranchToMainAction(input),
         createFromDraft: async (input) => {
           const res = await createStudioProjectFromDraftAction(
             input as unknown as Parameters<typeof createStudioProjectFromDraftAction>[0]
@@ -633,6 +673,12 @@ export function useAurtisticStudioAdapter(options?: {
             body: JSON.stringify(payload),
           }).catch(() => {});
         },
+      },
+      tags: {
+        listScope: async (orgId) => listScopeTagsAction(orgId),
+        listEntityBatch: async (input) => listEntityTagsBatchAction(input),
+        attach: async (input) => attachTagToEntityAction(input),
+        detach: async (input) => detachTagFromEntityAction(input),
       },
       platform: {
         saveOrShareBlob: saveOrShareBlobPlatform,

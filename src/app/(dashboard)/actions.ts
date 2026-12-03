@@ -4,6 +4,7 @@
 import { createClient } from '@/utils/supabase/server';
 import { revalidatePath } from 'next/cache';
 import { Task, TaskColumn, AgendaEvent } from '@/types';
+import type { StudioProjectType } from '@/types/studio-projects';
 import {
   signEdgeTenantTicket,
   PRIMARY_ADMIN_UUID,
@@ -176,7 +177,7 @@ export async function saveTask(taskData: Partial<Task>) {
   }
 
   revalidatePath('/labdiv');
-  revalidatePath('/servidor');
+  revalidatePath('/studio');
 }
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -259,7 +260,7 @@ export async function saveTaskWithSubtasksAction(parentTask: Partial<Task>, subt
   if (deleteError) throw new Error(deleteError.message);
 
   revalidatePath('/labdiv');
-  revalidatePath('/servidor');
+  revalidatePath('/studio');
   return { id: parentId };
 }
 
@@ -292,7 +293,7 @@ export async function deleteTask(id: string) {
   if (error) throw new Error(error.message);
   
   revalidatePath('/labdiv');
-  revalidatePath('/servidor');
+  revalidatePath('/studio');
 }
 
 export async function updateMultipleTasks(taskIds: string[], updates: Partial<Task>) {
@@ -347,7 +348,7 @@ export async function updateMultipleTasks(taskIds: string[], updates: Partial<Ta
     .in('parent_id', taskIds);
 
   revalidatePath('/labdiv');
-  revalidatePath('/servidor');
+  revalidatePath('/studio');
 }
 
 export async function deleteMultipleTasks(taskIds: string[]) {
@@ -363,7 +364,7 @@ export async function deleteMultipleTasks(taskIds: string[]) {
   }
 
   revalidatePath('/labdiv');
-  revalidatePath('/servidor');
+  revalidatePath('/studio');
 }
 
 export async function getTaskColumns(): Promise<TaskColumn[]> {
@@ -400,7 +401,7 @@ export async function saveTaskColumn(column: TaskColumn) {
     throw new Error(error.message);
   }
   
-  revalidatePath('/servidor');
+  revalidatePath('/studio');
   revalidatePath('/labdiv');
   revalidatePath('/');
 }
@@ -632,7 +633,7 @@ export async function saveQuickPreferences(quickFilters: string[], quickSorts: s
   }
 
   revalidatePath('/labdiv');
-  revalidatePath('/servidor');
+  revalidatePath('/studio');
   revalidatePath('/aurtistic');
   revalidatePath('/tarefas');
   revalidatePath('/');
@@ -772,7 +773,7 @@ export async function createEvent(eventData: Partial<AgendaEvent>) {
     throw new Error(error.message);
   }
 
-  revalidatePath('/servidor');
+  revalidatePath('/studio');
 }
 
 export async function createEventsBatch(eventsData: Partial<AgendaEvent>[]) {
@@ -795,7 +796,7 @@ export async function createEventsBatch(eventsData: Partial<AgendaEvent>[]) {
   revalidatePath('/');
   revalidatePath('/aurtistic');
   revalidatePath('/labdiv');
-  revalidatePath('/servidor');
+  revalidatePath('/studio');
 }
 
 export async function updateEvent(eventId: string, eventData: Partial<AgendaEvent>) {
@@ -817,7 +818,7 @@ export async function updateEvent(eventId: string, eventData: Partial<AgendaEven
   revalidatePath('/');
   revalidatePath('/aurtistic');
   revalidatePath('/labdiv');
-  revalidatePath('/servidor');
+  revalidatePath('/studio');
 }
 
 export async function deleteEvent(eventId: string) {
@@ -839,7 +840,7 @@ export async function deleteEvent(eventId: string) {
   revalidatePath('/');
   revalidatePath('/aurtistic');
   revalidatePath('/labdiv');
-  revalidatePath('/servidor');
+  revalidatePath('/studio');
 }
 
 export async function updateAdvancedConfig(advancedSettings: any) {
@@ -1102,6 +1103,262 @@ export async function syncPortfolioAction(options?: {
   } catch (err: any) {
     console.error('[syncPortfolioAction] Erro ao sincronizar portfólio:', err);
     return { ok: false, count: 0, error: err?.message || 'Falha ao sincronizar acervo.' };
+  }
+}
+
+export interface AssignableStudioProject {
+  id: string;
+  title: string;
+  dimensao: string | null;
+  organization_id: string | null;
+  phase: string;
+  project_type: string;
+}
+
+async function assertTaskAccess(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  userId: string,
+  taskId: string
+): Promise<{
+  ok: true;
+  task: { id: string; user_id: string; organization_id: string | null; nome: string; descricao: string | null; dimensao: string | null };
+} | { ok: false; error: string }> {
+  const { data: task, error } = await supabase
+    .from('tasks')
+    .select('id, user_id, organization_id, nome, descricao, dimensao')
+    .eq('id', taskId)
+    .maybeSingle();
+
+  if (error || !task) {
+    return { ok: false, error: 'Tarefa não encontrada.' };
+  }
+
+  if (task.user_id === userId) {
+    return { ok: true, task };
+  }
+
+  if (task.organization_id) {
+    const { data: member } = await supabase
+      .from('organization_members')
+      .select('id')
+      .eq('organization_id', task.organization_id)
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    if (member) {
+      return { ok: true, task };
+    }
+  }
+
+  return { ok: false, error: 'Sem permissão para alterar esta tarefa.' };
+}
+
+export async function listAssignableProjectsAction(organizationId?: string | null): Promise<{
+  ok: boolean;
+  projects: AssignableStudioProject[];
+  error?: string;
+}> {
+  try {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { ok: false, projects: [], error: 'Sessão expirada.' };
+
+    if (organizationId) {
+      const { data: member } = await supabase
+        .from('organization_members')
+        .select('id')
+        .eq('organization_id', organizationId)
+        .eq('user_id', user.id)
+        .maybeSingle();
+
+      if (!member) {
+        return { ok: false, projects: [], error: 'Sem permissão para listar projetos desta organização.' };
+      }
+
+      const { data, error } = await supabase
+        .from('studio_projects')
+        .select('id, title, dimensao, organization_id, phase, project_type')
+        .eq('organization_id', organizationId)
+        .neq('phase', 'arquivado')
+        .order('updated_at', { ascending: false })
+        .limit(100);
+
+      if (error) return { ok: false, projects: [], error: error.message };
+      return { ok: true, projects: (data || []) as AssignableStudioProject[] };
+    }
+
+    const { data: memberships } = await supabase
+      .from('organization_members')
+      .select('organization_id')
+      .eq('user_id', user.id);
+
+    const orgIds = (memberships || []).map((m) => m.organization_id).filter(Boolean);
+    let query = supabase
+      .from('studio_projects')
+      .select('id, title, dimensao, organization_id, phase, project_type')
+      .neq('phase', 'arquivado')
+      .order('updated_at', { ascending: false })
+      .limit(100);
+
+    if (orgIds.length > 0) {
+      query = query.or(`created_by.eq.${user.id},organization_id.in.(${orgIds.join(',')})`);
+    } else {
+      query = query.eq('created_by', user.id);
+    }
+
+    const { data, error } = await query;
+    if (error) return { ok: false, projects: [], error: error.message };
+    return { ok: true, projects: (data || []) as AssignableStudioProject[] };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      projects: [],
+      error: err instanceof Error ? err.message : 'Erro ao listar projetos.',
+    };
+  }
+}
+
+export async function moveTaskToProjectAction(
+  taskId: string,
+  projectId: string | null
+): Promise<{ ok: boolean; error?: string; dimensaoUpdated?: string | null }> {
+  try {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { ok: false, error: 'Sessão expirada.' };
+
+    const access = await assertTaskAccess(supabase, user.id, taskId);
+    if (!access.ok) return { ok: false, error: access.error };
+
+    if (!projectId) {
+      const { error: unlinkErr } = await supabase
+        .from('tasks')
+        .update({ project_id: null })
+        .or(`id.eq.${taskId},parent_id.eq.${taskId}`);
+
+      if (unlinkErr) return { ok: false, error: unlinkErr.message };
+      revalidatePath('/');
+      revalidatePath('/labdiv');
+      revalidatePath('/studio');
+      return { ok: true, dimensaoUpdated: null };
+    }
+
+    const { data: project, error: projErr } = await supabase
+      .from('studio_projects')
+      .select('id, organization_id, dimensao, created_by')
+      .eq('id', projectId)
+      .maybeSingle();
+
+    if (projErr || !project) {
+      return { ok: false, error: 'Projeto destino não encontrado.' };
+    }
+
+    if (project.organization_id) {
+      const { data: member } = await supabase
+        .from('organization_members')
+        .select('id')
+        .eq('organization_id', project.organization_id)
+        .eq('user_id', user.id)
+        .maybeSingle();
+
+      if (!member) {
+        return { ok: false, error: 'Sem permissão para vincular tarefas a este projeto.' };
+      }
+    } else if (project.created_by !== user.id) {
+      return { ok: false, error: 'Sem permissão para vincular tarefas a este projeto pessoal.' };
+    }
+
+    const projectDimensao = typeof project.dimensao === 'string' && project.dimensao.trim()
+      ? project.dimensao.trim()
+      : null;
+
+    const updatePayload: { project_id: string; dimensao?: string } = {
+      project_id: projectId,
+    };
+    if (projectDimensao) {
+      updatePayload.dimensao = projectDimensao;
+    }
+
+    const { error: updateErr } = await supabase
+      .from('tasks')
+      .update(updatePayload)
+      .or(`id.eq.${taskId},parent_id.eq.${taskId}`);
+
+    if (updateErr) return { ok: false, error: updateErr.message };
+
+    revalidatePath('/');
+    revalidatePath('/labdiv');
+    revalidatePath('/studio');
+    return { ok: true, dimensaoUpdated: projectDimensao };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Erro ao mover tarefa para projeto.',
+    };
+  }
+}
+
+export async function createProjectFromTaskAction(input: {
+  taskId: string;
+  title?: string;
+  projectType?: StudioProjectType;
+  organizationId?: string | null;
+}): Promise<{ ok: boolean; error?: string; project?: AssignableStudioProject }> {
+  try {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { ok: false, error: 'Sessão expirada.' };
+
+    const access = await assertTaskAccess(supabase, user.id, input.taskId);
+    if (!access.ok) return { ok: false, error: access.error };
+
+    const targetOrgId = input.organizationId !== undefined
+      ? input.organizationId
+      : (access.task.organization_id || null);
+
+    const { createStudioProjectAction } = await import('@/app/(dashboard)/organizacoes/studio-projects-actions');
+    const created = await createStudioProjectAction({
+      organizationId: targetOrgId,
+      title: input.title?.trim() || access.task.nome,
+      dimensao: access.task.dimensao || null,
+      projectType: input.projectType || 'post',
+      linkedTaskId: access.task.id,
+      objectivesMarkdown: access.task.descricao || '',
+    });
+
+    if (!created.ok || !created.project) {
+      return { ok: false, error: created.error || 'Erro ao criar projeto a partir da tarefa.' };
+    }
+
+    const { error: linkErr } = await supabase
+      .from('tasks')
+      .update({ project_id: created.project.id })
+      .or(`id.eq.${access.task.id},parent_id.eq.${access.task.id}`);
+
+    if (linkErr) {
+      return { ok: false, error: linkErr.message };
+    }
+
+    revalidatePath('/');
+    revalidatePath('/labdiv');
+    revalidatePath('/studio');
+
+    return {
+      ok: true,
+      project: {
+        id: created.project.id,
+        title: created.project.title,
+        dimensao: created.project.dimensao ?? access.task.dimensao ?? null,
+        organization_id: created.project.organization_id,
+        phase: created.project.phase,
+        project_type: created.project.project_type,
+      },
+    };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Erro ao criar projeto a partir da tarefa.',
+    };
   }
 }
 

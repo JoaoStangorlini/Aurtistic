@@ -84,14 +84,17 @@ export function useStudioKeyboard(actions: StudioKeyboardActions) {
         return;
       }
 
-      // Se foco está em <button> de UI, não interceptar Space/Enter para preservar clique acessível
       const activeTag = (document.activeElement as HTMLElement | null)?.tagName?.toLowerCase();
       const isFocusedButton = activeTag === 'button';
 
-      // Espaço segurado -> Mão (Pan) temporária
-      if (e.code === 'Space' && !isCtrlOrCmd && !e.altKey && !isFocusedButton) {
+      // Espaço segurado -> Mão (Pan) temporária (desfoca botão de UI se focado)
+      if (e.code === 'Space' && !isCtrlOrCmd && !e.altKey) {
         e.preventDefault();
-        if (!e.repeat && !spaceHeldRef.current) {
+        if (isFocusedButton) {
+          (document.activeElement as HTMLElement)?.blur();
+        }
+        if (e.repeat) return;
+        if (!spaceHeldRef.current) {
           spaceHeldRef.current = true;
           act.onTempHandStart?.();
         }

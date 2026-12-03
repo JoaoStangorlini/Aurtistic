@@ -106,7 +106,7 @@ export function FirstTimeOnboardingModal({
       case 'tasks':
         return '/';
       case 'servidor':
-        return '/servidor';
+        return '/studio';
       case 'portfolio':
         return '/portfolio';
       case 'resumo':
@@ -124,7 +124,7 @@ export function FirstTimeOnboardingModal({
       // Se a rota padrão atual ficou desativada, redireciona para a primeira disponível
       if (!next[key] && next.defaultRoute === getRouteForModule(key)) {
         if (next.tasks) next.defaultRoute = '/';
-        else if (next.servidor) next.defaultRoute = '/servidor';
+        else if (next.servidor) next.defaultRoute = '/studio';
         else if (next.portfolio) next.defaultRoute = '/portfolio';
         else if (next.resumo) next.defaultRoute = '/resumo';
         else if (next.curriculo) next.defaultRoute = '/curriculo';
@@ -161,7 +161,7 @@ export function FirstTimeOnboardingModal({
     // Se o usuário desativou a tela onde se encontra atualmente, navega para a rota padrão
     const isCurrentRouteDisabled =
       (pathname === '/' && !modulesConfig.tasks) ||
-      (pathname === '/servidor' && !modulesConfig.servidor) ||
+      ((pathname === '/studio' || pathname === '/servidor') && !modulesConfig.servidor) ||
       (pathname === '/portfolio' && !modulesConfig.portfolio) ||
       (pathname === '/resumo' && !modulesConfig.resumo) ||
       (pathname === '/curriculo' && !modulesConfig.curriculo);
@@ -207,8 +207,8 @@ export function FirstTimeOnboardingModal({
     },
     {
       key: 'servidor',
-      title: 'Gestão & Servidor',
-      desc: 'Gestão de equipes, reuniões LabDiv e cofre 25 GB',
+      title: 'Studio & Cofre',
+      desc: 'Projetos, gestão de equipes, reuniões LabDiv e cofre 25 GB',
       icon: 'domain',
       color: 'text-teal-400',
     },
@@ -411,7 +411,7 @@ export function FirstTimeOnboardingModal({
                 <div className="flex flex-wrap gap-1.5">
                   {[
                     { route: '/', name: 'Tarefas', enabled: modulesConfig.tasks },
-                    { route: '/servidor', name: 'Servidor / Cofre', enabled: modulesConfig.servidor },
+                    { route: '/studio', name: 'Studio / Cofre', enabled: modulesConfig.servidor },
                     { route: '/labdiv', name: 'Organizações', enabled: modulesConfig.servidor },
                     { route: '/portfolio', name: 'Portfólio', enabled: modulesConfig.portfolio },
                     { route: '/resumo', name: 'Resumo', enabled: modulesConfig.resumo },

@@ -11,6 +11,7 @@ const EMBED_FRAME_ANCESTORS =
   "frame-ancestors 'self' http://localhost:3001 http://*.localhost:3001 http://127.0.0.1:3001 http://showdefisica.localhost:3001 http://labdiv.localhost:3001 http://profis.localhost:3001 http://hs.localhost:3001 https://hub-lab-div.vercel.app https://*.hublabdiv.com.br https://*.vercel.app http://localhost:3000 http://127.0.0.1:3000;";
 
 const nextConfig: NextConfig = {
+  devIndicators: false,
   transpilePackages: ['@aurtistic/studio-core'],
   experimental: {
     serverActions: {
@@ -41,7 +42,16 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        source: '/servidor',
+        source: '/studio',
+        headers: [
+          {
+            key: 'Content-Security-Policy',
+            value: EMBED_FRAME_ANCESTORS,
+          },
+        ],
+      },
+      {
+        source: '/designer',
         headers: [
           {
             key: 'Content-Security-Policy',
@@ -62,6 +72,11 @@ const nextConfig: NextConfig = {
   },
   async redirects() {
     return [
+      {
+        source: '/servidor',
+        destination: '/studio',
+        permanent: true,
+      },
       {
         source: '/aurtistic/login',
         destination: '/login',

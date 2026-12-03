@@ -151,7 +151,7 @@ export default function AdvancedConfigClient({
               <div>
                 <h3 className="text-sm font-bold text-fg-secondary">Sobrescrever tema da organização</h3>
                 <p className="text-xs text-fg-muted mt-1">
-                  Quando ativado, o seu Tema Global escolhido no menu de perfil permanece ativo até dentro da aba Gestão. Os templates, selos e fontes do Studio continuam fiéis à organização editada.
+                  Quando ativado, o seu Tema Global escolhido no menu de perfil permanece ativo até dentro da aba Studio. Os templates, selos e fontes do Designer continuam fiéis à organização editada.
                 </p>
               </div>
               <button

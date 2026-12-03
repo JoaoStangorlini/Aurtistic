@@ -12,7 +12,7 @@ import {
 import { buildTenantStreamUrl } from '@/lib/edge-urls';
 import { isSafeOrgDrivePath, normalizeOrgDrivePath } from '@/lib/studio/org-drive-paths';
 import { isUuid } from '@/lib/validators';
-import type { AspectRatioKey, StudioDraft, StudioSlide } from '@/components/organizacoes/studio/types';
+import type { AspectRatioKey, StudioDraft, StudioSlide } from '@aurtistic/studio-core';
 import { buildDefaultLatexTemplate } from '@/lib/studio/latex-document';
 import {
   ALL_BUILTIN_METHODOLOGY_DIMENSIONS,
@@ -28,6 +28,12 @@ import {
 } from '@/lib/studio/methodology-schema';
 import { syncUntouchedPhase2DocsFromIdea } from '@/lib/studio/sync-stage2-from-idea';
 import { validateStudioPhaseTransition } from '@/lib/studio/phase-transitions';
+import {
+  syncStudioBranchVaultMirror,
+  syncStudioFolderVaultMirror,
+  syncStudioProjectVaultMirror,
+  trashStudioVaultPath,
+} from '@/lib/studio/studio-vault-mirror';
 import type {
   StudioApprovalCapabilities,
   StudioDocumentBranch,
@@ -40,6 +46,7 @@ import type {
   StudioProjectApproval,
   StudioProjectComment,
   StudioProjectDocument,
+  StudioProjectFolder,
   StudioProjectPhase,
   StudioProjectSummary,
   StudioProjectType,
@@ -102,13 +109,31 @@ export interface StudioProjectDetailPayload {
 
 export async function computeCapabilitiesForProject(
   supabase: Awaited<ReturnType<typeof createClient>>,
-  orgId: string,
+  orgId: string | null,
   userId: string,
   project?: Pick<
     StudioProject,
-    'subteam_id' | 'script_approver_member_id' | 'visual_approver_member_id' | 'phase'
+    'subteam_id' | 'script_approver_member_id' | 'visual_approver_member_id' | 'phase' | 'created_by'
   > | null
 ): Promise<StudioApprovalCapabilities> {
+  if (!orgId) {
+    const isPersonalOwner = Boolean(userId && (!project || !project.created_by || project.created_by === userId));
+    return {
+      isOrgOwner: isPersonalOwner,
+      isOrgAdmin: isPersonalOwner,
+      canApproveIdea: isPersonalOwner,
+      canApproveScript: isPersonalOwner,
+      canApproveCreation: isPersonalOwner,
+      canApproveFinal: isPersonalOwner,
+      canApprovePostCommit: isPersonalOwner,
+      canMergeBranches: isPersonalOwner,
+      canDeleteAnyBranch: isPersonalOwner,
+      canDirectEditMain: isPersonalOwner,
+      canViewAllDrafts: isPersonalOwner,
+      canArchiveProject: isPersonalOwner,
+      canOverridePublish: false,
+    };
+  }
   const [orgRes, memberRes] = await Promise.all([
     supabase.from('organizations').select('owner_user_id').eq('id', orgId).maybeSingle(),
     supabase
@@ -334,6 +359,107 @@ async function seedProjectDefaultDocuments(
   }
 }
 
+export async function listStudioProjectsByScopeAction(organizationId: string | null): Promise<{
+  ok: boolean;
+  error?: string;
+  projects: StudioProjectSummary[];
+  capabilities: StudioApprovalCapabilities;
+  subteams: OrganizationSubteam[];
+  members: OrganizationMember[];
+}> {
+  if (organizationId) {
+    return listOrgStudioProjectsAction(organizationId);
+  }
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) {
+      return {
+        ok: false,
+        error: 'Sessão expirada.',
+        projects: [],
+        capabilities: await computeCapabilitiesForProject(supabase, null, ''),
+        subteams: [],
+        members: [],
+      };
+    }
+
+    const [projRes, caps] = await Promise.all([
+      supabase
+        .from('studio_projects')
+        .select('*')
+        .is('organization_id', null)
+        .eq('created_by', user.id)
+        .order('updated_at', { ascending: false }),
+      computeCapabilitiesForProject(supabase, null, user.id, null),
+    ]);
+
+    const projectsRaw = (projRes.data || []) as StudioProject[];
+    const projectIds = projectsRaw.map((p) => p.id);
+    const commentCountMap = new Map<string, number>();
+    const branchCountMap = new Map<string, number>();
+
+    if (projectIds.length > 0) {
+      const [cmRes, brRes] = await Promise.all([
+        supabase
+          .from('studio_project_comments')
+          .select('project_id')
+          .in('project_id', projectIds)
+          .eq('status', 'open'),
+        supabase
+          .from('studio_document_branches')
+          .select('project_id')
+          .in('project_id', projectIds)
+          .eq('status', 'open')
+          .is('deleted_at', null),
+      ]);
+      for (const c of cmRes.data || []) {
+        commentCountMap.set(c.project_id, (commentCountMap.get(c.project_id) || 0) + 1);
+      }
+      for (const b of brRes.data || []) {
+        branchCountMap.set(b.project_id, (branchCountMap.get(b.project_id) || 0) + 1);
+      }
+    }
+
+    const projects: StudioProjectSummary[] = projectsRaw.map((p) => ({
+      ...p,
+      open_comments_count: commentCountMap.get(p.id) || 0,
+      open_branches_count: branchCountMap.get(p.id) || 0,
+      pending_commits_count: 0,
+      subteam_name: null,
+      subteam_color: null,
+      creator_name: user.user_metadata?.full_name || user.email?.split('@')[0] || 'Você',
+    }));
+
+    return { ok: true, projects, capabilities: caps, subteams: [], members: [] };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Erro ao listar projetos pessoais.',
+      projects: [],
+      capabilities: {
+        isOrgOwner: false,
+        isOrgAdmin: false,
+        canApproveIdea: false,
+        canApproveScript: false,
+        canApproveCreation: false,
+        canApproveFinal: false,
+        canApprovePostCommit: false,
+        canMergeBranches: false,
+        canDeleteAnyBranch: false,
+        canDirectEditMain: false,
+        canViewAllDrafts: false,
+        canArchiveProject: false,
+        canOverridePublish: false,
+      },
+      subteams: [],
+      members: [],
+    };
+  }
+}
+
 export async function listOrgStudioProjectsAction(organizationId: string): Promise<{
   ok: boolean;
   error?: string;
@@ -470,13 +596,16 @@ export async function getStudioProjectDetailAction(
 
     await syncUntouchedPhase2DocsFromIdea(supabase, proj as StudioProject, user.id).catch(() => false);
 
+    const isPersonalProject = !proj.organization_id;
     const [orgRes, docsRes, branchesRes, commitsRes, commentsRes, approvalsRes, membersRes, subteamsRes, caps] =
       await Promise.all([
-        supabase
-          .from('organizations')
-          .select('require_idea_approval, name, slug')
-          .eq('id', proj.organization_id)
-          .maybeSingle(),
+        isPersonalProject
+          ? Promise.resolve({ data: null })
+          : supabase
+              .from('organizations')
+              .select('require_idea_approval, name, slug')
+              .eq('id', proj.organization_id)
+              .maybeSingle(),
         supabase
           .from('studio_project_documents')
           .select('*')
@@ -505,17 +634,21 @@ export async function getStudioProjectDetailAction(
           .select('*')
           .eq('project_id', projectId)
           .order('created_at', { ascending: false }),
-        supabase
-          .from('organization_members')
-          .select('*')
-          .eq('organization_id', proj.organization_id)
-          .order('full_name'),
-        supabase
-          .from('organization_subteams')
-          .select('*')
-          .eq('organization_id', proj.organization_id)
-          .order('name'),
-        computeCapabilitiesForProject(supabase, proj.organization_id, user.id, proj as StudioProject),
+        isPersonalProject
+          ? Promise.resolve({ data: [] })
+          : supabase
+              .from('organization_members')
+              .select('*')
+              .eq('organization_id', proj.organization_id)
+              .order('full_name'),
+        isPersonalProject
+          ? Promise.resolve({ data: [] })
+          : supabase
+              .from('organization_subteams')
+              .select('*')
+              .eq('organization_id', proj.organization_id)
+              .order('name'),
+        computeCapabilitiesForProject(supabase, proj.organization_id ?? null, user.id, proj as StudioProject),
       ]);
 
     const members = (membersRes.data || []) as OrganizationMember[];
@@ -589,12 +722,14 @@ export async function getStudioProjectDetailAction(
     // Busca resiliente de dimensões personalizadas da org/plataforma e pedidos de material (Migration 21)
     let methodologyDimensions: StudioMethodologyDimensionRow[] = [];
     try {
-      const { data: dimRows, error: dimErr } = await supabase
+      const dimQuery = supabase
         .from('studio_methodology_dimensions')
         .select('*')
-        .or(`organization_id.is.null,organization_id.eq.${proj.organization_id}`)
         .eq('is_active', true)
         .order('display_order', { ascending: true });
+      const { data: dimRows, error: dimErr } = proj.organization_id
+        ? await dimQuery.or(`organization_id.is.null,organization_id.eq.${proj.organization_id}`)
+        : await dimQuery.is('organization_id', null);
       if (!dimErr && Array.isArray(dimRows)) {
         methodologyDimensions = dimRows as StudioMethodologyDimensionRow[];
       }
@@ -603,21 +738,23 @@ export async function getStudioProjectDetailAction(
     }
 
     let materialRequests: StudioMaterialRequestSummary[] = [];
-    try {
-      const { data: reqRows, error: reqErr } = await supabase
-        .from('organization_requests')
-        .select(
-          'id, title, description, urgency, status, subteam_id, linked_task_id, delivery_file_path, delivery_notes, created_at, updated_at'
-        )
-        .eq('organization_id', proj.organization_id)
-        .eq('studio_project_id', projectId)
-        .order('created_at', { ascending: false })
-        .limit(50);
-      if (!reqErr && Array.isArray(reqRows)) {
-        materialRequests = reqRows as StudioMaterialRequestSummary[];
+    if (proj.organization_id) {
+      try {
+        const { data: reqRows, error: reqErr } = await supabase
+          .from('organization_requests')
+          .select(
+            'id, title, description, urgency, status, subteam_id, linked_task_id, delivery_file_path, delivery_notes, created_at, updated_at'
+          )
+          .eq('organization_id', proj.organization_id)
+          .eq('studio_project_id', projectId)
+          .order('created_at', { ascending: false })
+          .limit(50);
+        if (!reqErr && Array.isArray(reqRows)) {
+          materialRequests = reqRows as StudioMaterialRequestSummary[];
+        }
+      } catch {
+        materialRequests = [];
       }
-    } catch {
-      materialRequests = [];
     }
 
     let publishAudits: StudioPublishAuditEntry[] = [];
@@ -664,8 +801,10 @@ export async function getStudioProjectDetailAction(
 }
 
 export async function createStudioProjectAction(input: {
-  organizationId: string;
+  organizationId: string | null;
+  folderId?: string | null;
   title: string;
+  dimensao?: string | null;
   projectType?: StudioProjectType;
   initialPhase?: Extract<StudioProjectPhase, 'sugestao' | 'elaboracao' | 'criacao'>;
   subteamId?: string | null;
@@ -693,12 +832,20 @@ export async function createStudioProjectAction(input: {
     const cleanTitle = input.title.trim();
     if (!cleanTitle) return { ok: false, error: 'Título do projeto é obrigatório.' };
 
-    const { data: myMember } = await supabase
-      .from('organization_members')
-      .select('id')
-      .eq('organization_id', input.organizationId)
-      .eq('user_id', user.id)
-      .maybeSingle();
+    let ownerMemberId: string | null = null;
+    if (input.organizationId) {
+      const { data: myMember } = await supabase
+        .from('organization_members')
+        .select('id')
+        .eq('organization_id', input.organizationId)
+        .eq('user_id', user.id)
+        .maybeSingle();
+
+      if (!myMember) {
+        return { ok: false, error: 'Sem permissão para criar projeto nesta organização.' };
+      }
+      ownerMemberId = myMember.id;
+    }
 
     const visibility: ProjectVisibility = input.visibility || 'org';
     if (visibility === 'subteam' && !input.subteamId) {
@@ -706,11 +853,13 @@ export async function createStudioProjectAction(input: {
     }
 
     const insertPayload: Record<string, unknown> = {
-      organization_id: input.organizationId,
+      organization_id: input.organizationId ?? null,
+      folder_id: input.folderId || null,
       subteam_id: input.subteamId || null,
+      dimensao: input.dimensao?.trim() || null,
       visibility,
       created_by: user.id,
-      owner_member_id: myMember?.id || null,
+      owner_member_id: ownerMemberId,
       script_approver_member_id: input.scriptApproverMemberId || null,
       visual_approver_member_id: input.visualApproverMemberId || null,
       title: cleanTitle,
@@ -753,8 +902,19 @@ export async function createStudioProjectAction(input: {
       input.projectType
     );
 
+    const mirrorRes = await syncStudioProjectVaultMirror(supabase, user.id, created.id).catch(() => null);
+    await syncStudioBranchVaultMirror(supabase, user.id, created.id, 'main', 'upsert').catch(() => null);
+
     revalidatePath('/labdiv');
-    return { ok: true, project: created as StudioProject };
+    revalidatePath('/studio');
+    return {
+      ok: true,
+      project: {
+        ...(created as StudioProject),
+        vault_relative_path: mirrorRes?.vaultRelativePath ?? created.vault_relative_path ?? null,
+        vault_sync_status: mirrorRes?.vaultSyncStatus ?? created.vault_sync_status ?? 'pending',
+      },
+    };
   } catch (err: unknown) {
     return {
       ok: false,
@@ -915,6 +1075,8 @@ export async function createStudioProjectFromDraftAction(input: {
 export async function updateStudioProjectMetaAction(input: {
   projectId: string;
   title?: string;
+  dimensao?: string | null;
+  folderId?: string | null;
   summary?: string | null;
   objectivesMarkdown?: string;
   methodologyMarkdown?: string;
@@ -974,6 +1136,8 @@ export async function updateStudioProjectMetaAction(input: {
 
     const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
     if (input.title !== undefined) patch.title = input.title.trim();
+    if (input.dimensao !== undefined) patch.dimensao = input.dimensao?.trim() || null;
+    if (input.folderId !== undefined) patch.folder_id = input.folderId || null;
     if (input.objectivesMarkdown !== undefined) patch.objectives_markdown = input.objectivesMarkdown;
     if (input.methodologyMarkdown !== undefined) patch.methodology_markdown = input.methodologyMarkdown;
     if (input.targetAudience !== undefined) patch.target_audience = input.targetAudience?.trim() || null;
@@ -1097,6 +1261,13 @@ export async function updateStudioProjectMetaAction(input: {
     const actorId = currentUser?.id || updatedProject.created_by || '';
     if (actorId) {
       await syncUntouchedPhase2DocsFromIdea(supabase, updatedProject, actorId).catch(() => false);
+      if (input.title !== undefined || input.folderId !== undefined) {
+        const mirrorRes = await syncStudioProjectVaultMirror(supabase, actorId, updatedProject.id).catch(() => null);
+        if (mirrorRes) {
+          updatedProject.vault_relative_path = mirrorRes.vaultRelativePath;
+          updatedProject.vault_sync_status = mirrorRes.vaultSyncStatus;
+        }
+      }
     }
     return {
       ok: true,
@@ -1131,7 +1302,7 @@ export async function deleteStudioProjectAction(
 
     const { data: existing } = await supabase
       .from('studio_projects')
-      .select('id, organization_id, created_by, phase, subteam_id, script_approver_member_id, visual_approver_member_id')
+      .select('id, organization_id, created_by, phase, subteam_id, script_approver_member_id, visual_approver_member_id, vault_relative_path')
       .eq('id', projectId)
       .maybeSingle();
 
@@ -1141,7 +1312,7 @@ export async function deleteStudioProjectAction(
 
     const caps = await computeCapabilitiesForProject(
       supabase,
-      existing.organization_id,
+      existing.organization_id ?? null,
       user.id,
       existing as StudioProject
     );
@@ -1155,6 +1326,15 @@ export async function deleteStudioProjectAction(
         ok: false,
         error: 'Apenas administradores podem excluir projetos já aprovados.',
       };
+    }
+
+    if (existing.vault_relative_path) {
+      await trashStudioVaultPath(
+        supabase,
+        user.id,
+        existing.organization_id ?? null,
+        existing.vault_relative_path
+      ).catch(() => null);
     }
 
     // Executa exclusão via service_role após checar RBAC para que o cascade nas branches main
@@ -1712,3 +1892,528 @@ export async function issueVideoProjectMediaSessionAction(input: {
     };
   }
 }
+
+export interface StudioCanvasBranchRow {
+  id: string;
+  project_id: string;
+  branch_name: string;
+  is_main: boolean;
+  owner_user_id: string | null;
+  canvas_aspect_ratio: AspectRatioKey;
+  canvas_payload: { slides?: StudioSlide[]; updatedAt?: string };
+  revision: number;
+  last_saved_by: string | null;
+  updated_at: string;
+}
+
+export async function listCanvasBranchesAction(projectId: string): Promise<{
+  ok: boolean;
+  branches: StudioCanvasBranchRow[];
+  error?: string;
+}> {
+  try {
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from('studio_project_canvas_branches')
+      .select('id, project_id, branch_name, is_main, owner_user_id, canvas_aspect_ratio, canvas_payload, revision, last_saved_by, updated_at')
+      .eq('project_id', projectId)
+      .order('is_main', { ascending: false })
+      .order('updated_at', { ascending: false });
+
+    if (error) {
+      return { ok: false, branches: [], error: error.message };
+    }
+    return { ok: true, branches: (data || []) as StudioCanvasBranchRow[] };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      branches: [],
+      error: err instanceof Error ? err.message : 'Erro ao listar branches de canvas.',
+    };
+  }
+}
+
+export async function createPersonalCanvasBranchAction(projectId: string): Promise<{
+  ok: boolean;
+  branch?: StudioCanvasBranchRow;
+  error?: string;
+}> {
+  try {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { ok: false, error: 'Não autenticado.' };
+
+    // Verifica se já existe branch pessoal deste usuário
+    const { data: existing } = await supabase
+      .from('studio_project_canvas_branches')
+      .select('id, project_id, branch_name, is_main, owner_user_id, canvas_aspect_ratio, canvas_payload, revision, last_saved_by, updated_at')
+      .eq('project_id', projectId)
+      .eq('owner_user_id', user.id)
+      .eq('is_main', false)
+      .maybeSingle();
+
+    if (existing) {
+      return { ok: true, branch: existing as StudioCanvasBranchRow };
+    }
+
+    // Busca main para clonar estado inicial
+    const { data: mainBranch } = await supabase
+      .from('studio_project_canvas_branches')
+      .select('canvas_aspect_ratio, canvas_payload')
+      .eq('project_id', projectId)
+      .eq('is_main', true)
+      .maybeSingle();
+
+    const { data: proj } = await supabase
+      .from('studio_projects')
+      .select('canvas_aspect_ratio, canvas_payload')
+      .eq('id', projectId)
+      .maybeSingle();
+
+    const rawHandle = (user.email?.split('@')[0] || user.id.slice(0, 8)).replace(/[^a-zA-Z0-9_-]/g, '').toLowerCase();
+    const branchName = `user/${rawHandle || user.id.slice(0, 8)}`;
+
+    const { data: created, error } = await supabase
+      .from('studio_project_canvas_branches')
+      .insert({
+        project_id: projectId,
+        branch_name: branchName,
+        is_main: false,
+        owner_user_id: user.id,
+        canvas_aspect_ratio: mainBranch?.canvas_aspect_ratio || proj?.canvas_aspect_ratio || '1:1',
+        canvas_payload: mainBranch?.canvas_payload || proj?.canvas_payload || { slides: [] },
+        revision: 1,
+        last_saved_by: user.id,
+      })
+      .select('id, project_id, branch_name, is_main, owner_user_id, canvas_aspect_ratio, canvas_payload, revision, last_saved_by, updated_at')
+      .single();
+
+    if (error) return { ok: false, error: error.message };
+    await syncStudioBranchVaultMirror(supabase, user.id, projectId, branchName, 'upsert').catch(() => null);
+    return { ok: true, branch: created as StudioCanvasBranchRow };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Erro ao criar branch pessoal.',
+    };
+  }
+}
+
+export async function saveCanvasBranchAction(input: {
+  projectId: string;
+  branchId: string;
+  expectedRevision: number;
+  aspectRatio: AspectRatioKey;
+  slides: StudioSlide[];
+  forceOverwrite?: boolean;
+}): Promise<{
+  ok: boolean;
+  status?: number;
+  revision?: number;
+  updatedAt?: string;
+  lastSavedBy?: string | null;
+  error?: string;
+}> {
+  try {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { ok: false, status: 401, error: 'Não autenticado.' };
+
+    const { data: branch } = await supabase
+      .from('studio_project_canvas_branches')
+      .select('id, is_main, revision, last_saved_by')
+      .eq('id', input.branchId)
+      .eq('project_id', input.projectId)
+      .maybeSingle();
+
+    if (!branch) return { ok: false, status: 404, error: 'Branch de canvas não encontrada.' };
+
+    if (!input.forceOverwrite && branch.revision !== input.expectedRevision) {
+      return {
+        ok: false,
+        status: 409,
+        revision: branch.revision,
+        lastSavedBy: branch.last_saved_by,
+        error: `Conflito de revisão: servidor na v${branch.revision}.`,
+      };
+    }
+
+    const nextRevision = (branch.revision || 1) + 1;
+    const nowIso = new Date().toISOString();
+    let query = supabase
+      .from('studio_project_canvas_branches')
+      .update({
+        canvas_aspect_ratio: input.aspectRatio,
+        canvas_payload: { slides: input.slides, updatedAt: nowIso },
+        revision: nextRevision,
+        last_saved_by: user.id,
+        updated_at: nowIso,
+      })
+      .eq('id', input.branchId)
+      .eq('project_id', input.projectId);
+
+    if (!input.forceOverwrite) {
+      query = query.eq('revision', input.expectedRevision);
+    }
+
+    const { data: updated, error } = await query.select('revision, updated_at, last_saved_by').maybeSingle();
+    if (error) return { ok: false, status: 500, error: error.message };
+    if (!updated) {
+      return { ok: false, status: 409, error: 'Conflito simultâneo ao salvar branch.' };
+    }
+
+    // Se salvou na main, mantém studio_projects sincronizado
+    if (branch.is_main) {
+      await supabase
+        .from('studio_projects')
+        .update({
+          canvas_aspect_ratio: input.aspectRatio,
+          canvas_payload: { slides: input.slides, updatedAt: nowIso },
+          canvas_version: updated.revision,
+          updated_at: nowIso,
+        })
+        .eq('id', input.projectId);
+    }
+
+    return {
+      ok: true,
+      revision: updated.revision,
+      updatedAt: updated.updated_at,
+      lastSavedBy: updated.last_saved_by,
+    };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      status: 500,
+      error: err instanceof Error ? err.message : 'Erro ao salvar branch de canvas.',
+    };
+  }
+}
+
+export async function mergeCanvasBranchToMainAction(input: {
+  projectId: string;
+  branchId: string;
+}): Promise<{ ok: boolean; revision?: number; error?: string }> {
+  try {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { ok: false, error: 'Não autenticado.' };
+
+    const { data: source } = await supabase
+      .from('studio_project_canvas_branches')
+      .select('branch_name, canvas_aspect_ratio, canvas_payload')
+      .eq('id', input.branchId)
+      .eq('project_id', input.projectId)
+      .maybeSingle();
+
+    if (!source) return { ok: false, error: 'Branch de origem não encontrada.' };
+
+    const { data: mainBranch } = await supabase
+      .from('studio_project_canvas_branches')
+      .select('id, revision')
+      .eq('project_id', input.projectId)
+      .eq('is_main', true)
+      .maybeSingle();
+
+    const nowIso = new Date().toISOString();
+    const nextRevision = (mainBranch?.revision || 1) + 1;
+
+    if (mainBranch) {
+      const { error } = await supabase
+        .from('studio_project_canvas_branches')
+        .update({
+          canvas_aspect_ratio: source.canvas_aspect_ratio,
+          canvas_payload: source.canvas_payload,
+          revision: nextRevision,
+          last_saved_by: user.id,
+          updated_at: nowIso,
+        })
+        .eq('id', mainBranch.id);
+      if (error) return { ok: false, error: error.message };
+    }
+
+    await supabase
+      .from('studio_projects')
+      .update({
+        canvas_aspect_ratio: source.canvas_aspect_ratio,
+        canvas_payload: source.canvas_payload,
+        canvas_version: nextRevision,
+        updated_at: nowIso,
+      })
+      .eq('id', input.projectId);
+
+    await syncStudioBranchVaultMirror(
+      supabase,
+      user.id,
+      input.projectId,
+      source.branch_name || 'main',
+      'merge'
+    ).catch(() => null);
+
+    revalidatePath('/organizacoes');
+    return { ok: true, revision: nextRevision };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Erro ao mesclar branch na main.',
+    };
+  }
+}
+
+// ============================================================================
+// Pastas do Studio (Pessoal e Organização) + Espelhamento no Cofre
+// ============================================================================
+
+export async function listStudioFoldersAction(organizationId: string | null): Promise<{
+  ok: boolean;
+  folders: StudioProjectFolder[];
+  error?: string;
+}> {
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return { ok: false, folders: [], error: 'Sessão expirada.' };
+
+    let query = supabase
+      .from('studio_project_folders')
+      .select('*')
+      .order('name', { ascending: true });
+
+    if (organizationId) {
+      query = query.eq('organization_id', organizationId);
+    } else {
+      query = query.is('organization_id', null).eq('owner_user_id', user.id);
+    }
+
+    const { data, error } = await query;
+    if (error) return { ok: false, folders: [], error: error.message };
+    return { ok: true, folders: (data || []) as StudioProjectFolder[] };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      folders: [],
+      error: err instanceof Error ? err.message : 'Erro ao listar pastas.',
+    };
+  }
+}
+
+export async function createStudioFolderAction(input: {
+  organizationId: string | null;
+  name: string;
+  parentFolderId?: string | null;
+  dimensao?: string | null;
+}): Promise<{ ok: boolean; folder?: StudioProjectFolder; error?: string }> {
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return { ok: false, error: 'Sessão expirada.' };
+
+    const cleanName = input.name.trim();
+    if (!cleanName) return { ok: false, error: 'Nome da pasta é obrigatório.' };
+
+    const { data: created, error } = await supabase
+      .from('studio_project_folders')
+      .insert({
+        organization_id: input.organizationId ?? null,
+        owner_user_id: user.id,
+        parent_folder_id: input.parentFolderId || null,
+        name: cleanName,
+        dimensao: input.dimensao?.trim() || null,
+        vault_sync_status: 'pending',
+      })
+      .select('*')
+      .single();
+
+    if (error || !created) {
+      return { ok: false, error: error?.message || 'Erro ao criar pasta.' };
+    }
+
+    const mirrorRes = await syncStudioFolderVaultMirror(supabase, user.id, created.id).catch(() => null);
+
+    revalidatePath('/studio');
+    revalidatePath('/organizacoes');
+    return {
+      ok: true,
+      folder: {
+        ...(created as StudioProjectFolder),
+        vault_relative_path: mirrorRes?.vaultRelativePath ?? created.vault_relative_path ?? null,
+        vault_sync_status: mirrorRes?.vaultSyncStatus ?? created.vault_sync_status ?? 'pending',
+      },
+    };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Erro ao criar pasta.',
+    };
+  }
+}
+
+export async function updateStudioFolderAction(input: {
+  folderId: string;
+  name?: string;
+  parentFolderId?: string | null;
+  dimensao?: string | null;
+}): Promise<{ ok: boolean; folder?: StudioProjectFolder; error?: string }> {
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return { ok: false, error: 'Sessão expirada.' };
+
+    if (input.parentFolderId && input.parentFolderId === input.folderId) {
+      return { ok: false, error: 'Uma pasta não pode ser movida para dentro de si mesma.' };
+    }
+
+    const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    if (input.name !== undefined) {
+      const trimmed = input.name.trim();
+      if (!trimmed) return { ok: false, error: 'Nome da pasta não pode ficar vazio.' };
+      patch.name = trimmed;
+    }
+    if (input.parentFolderId !== undefined) patch.parent_folder_id = input.parentFolderId || null;
+    if (input.dimensao !== undefined) patch.dimensao = input.dimensao?.trim() || null;
+
+    const { data: updated, error } = await supabase
+      .from('studio_project_folders')
+      .update(patch)
+      .eq('id', input.folderId)
+      .select('*')
+      .single();
+
+    if (error || !updated) {
+      return { ok: false, error: error?.message || 'Erro ao atualizar pasta.' };
+    }
+
+    const folderObj = updated as StudioProjectFolder;
+    if (input.name !== undefined || input.parentFolderId !== undefined) {
+      const mirrorRes = await syncStudioFolderVaultMirror(supabase, user.id, folderObj.id).catch(() => null);
+      if (mirrorRes) {
+        folderObj.vault_relative_path = mirrorRes.vaultRelativePath;
+        folderObj.vault_sync_status = mirrorRes.vaultSyncStatus;
+      }
+      // Atualiza caminhos dos projetos diretamente nesta pasta no banco
+      const { data: childProjects } = await supabase
+        .from('studio_projects')
+        .select('id')
+        .eq('folder_id', folderObj.id);
+      for (const cp of childProjects || []) {
+        await syncStudioProjectVaultMirror(supabase, user.id, cp.id).catch(() => null);
+      }
+    }
+
+    revalidatePath('/studio');
+    revalidatePath('/organizacoes');
+    return { ok: true, folder: folderObj };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Erro ao atualizar pasta.',
+    };
+  }
+}
+
+export async function deleteStudioFolderAction(
+  folderId: string
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return { ok: false, error: 'Sessão expirada.' };
+
+    const { data: existing } = await supabase
+      .from('studio_project_folders')
+      .select('id, organization_id, vault_relative_path')
+      .eq('id', folderId)
+      .maybeSingle();
+
+    if (!existing) return { ok: false, error: 'Pasta não encontrada.' };
+
+    // Não-destrutivo: move para .trash/ no Cofre
+    if (existing.vault_relative_path) {
+      await trashStudioVaultPath(
+        supabase,
+        user.id,
+        existing.organization_id ?? null,
+        existing.vault_relative_path
+      ).catch(() => null);
+    }
+
+    const { error } = await supabase
+      .from('studio_project_folders')
+      .delete()
+      .eq('id', folderId);
+
+    if (error) return { ok: false, error: error.message };
+
+    revalidatePath('/studio');
+    revalidatePath('/organizacoes');
+    return { ok: true };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Erro ao excluir pasta.',
+    };
+  }
+}
+
+export async function moveStudioProjectToFolderAction(input: {
+  projectId: string;
+  folderId: string | null;
+}): Promise<{ ok: boolean; project?: StudioProject; error?: string }> {
+  const res = await updateStudioProjectMetaAction({
+    projectId: input.projectId,
+    folderId: input.folderId,
+  });
+  return { ok: res.ok, project: res.project, error: res.error };
+}
+
+export async function reconcilePendingStudioVaultAction(
+  organizationId: string | null
+): Promise<{ ok: boolean; reconciledFolders: number; reconciledProjects: number }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, reconciledFolders: 0, reconciledProjects: 0 };
+
+  let fQuery = supabase
+    .from('studio_project_folders')
+    .select('id')
+    .eq('vault_sync_status', 'pending');
+  let pQuery = supabase
+    .from('studio_projects')
+    .select('id')
+    .eq('vault_sync_status', 'pending');
+
+  if (organizationId) {
+    fQuery = fQuery.eq('organization_id', organizationId);
+    pQuery = pQuery.eq('organization_id', organizationId);
+  } else {
+    fQuery = fQuery.is('organization_id', null).eq('owner_user_id', user.id);
+    pQuery = pQuery.is('organization_id', null).eq('created_by', user.id);
+  }
+
+  const [fRes, pRes] = await Promise.all([fQuery, pQuery]);
+  let reconciledFolders = 0;
+  let reconciledProjects = 0;
+
+  for (const f of fRes.data || []) {
+    const r = await syncStudioFolderVaultMirror(supabase, user.id, f.id).catch(() => null);
+    if (r?.vaultSyncStatus === 'synced') reconciledFolders++;
+  }
+  for (const p of pRes.data || []) {
+    const r = await syncStudioProjectVaultMirror(supabase, user.id, p.id).catch(() => null);
+    if (r?.vaultSyncStatus === 'synced') reconciledProjects++;
+  }
+
+  return { ok: true, reconciledFolders, reconciledProjects };
+}
+
+

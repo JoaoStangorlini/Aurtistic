@@ -3,8 +3,17 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { TagPicker } from '@/components/shared/TagPicker';
+import { buildVaultEntityId } from '@/lib/workspace-tags';
+import { AurtisticStudioAdapterProvider } from '@/lib/studio/aurtistic-studio-adapter';
+
+const StudioOrgProjectsHub = dynamic(
+  () => import('@/components/organizacoes/studio/StudioOrgProjectsHub').then((m) => m.StudioOrgProjectsHub),
+  { ssr: false }
+);
 import { useSwipeTabs } from '@/hooks/useSwipeTabs';
 import { VaultFolderSyncModal, type AffectedShortcutInfo } from './VaultFolderSyncModal';
 import { VaultMountDiskModal } from './VaultMountDiskModal';
@@ -114,11 +123,12 @@ export interface UserVaultWorkspaceProps {
   userName?: string;
   userAvatarUrl?: string | null;
   initialOrgId?: string | null;
+  initialFolder?: string;
   isEmbed?: boolean;
   isInline?: boolean;
 }
 
-type ActiveTab = 'vault' | 'shares' | 'trash' | 'admin_quotas' | 'admin_telemetry';
+type ActiveTab = 'vault' | 'projects' | 'shares' | 'trash' | 'admin_quotas' | 'admin_telemetry';
 
 type VaultLayoutMode = 'grid' | 'list' | 'ide' | 'timeline';
 
@@ -156,6 +166,7 @@ export function UserVaultWorkspace({
   userName,
   userAvatarUrl = null,
   initialOrgId = null,
+  initialFolder = '',
   isEmbed = false,
   isInline = false,
 }: UserVaultWorkspaceProps) {
@@ -419,9 +430,11 @@ export function UserVaultWorkspace({
   };
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('vault');
+  const router = useRouter();
   const defaultPersonalLabel = userName ? `Cofre ${userName}` : 'Meus Arquivos';
 
   const [currentFolder, setCurrentFolder] = useState<string>(() => {
+    if (initialFolder) return initialFolder;
     if (typeof window !== 'undefined') {
       const p = new URLSearchParams(window.location.search).get('folder');
       if (p) return p.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
@@ -1474,16 +1487,19 @@ export function UserVaultWorkspace({
     }
   }, [uploadCtx.lastCompletedUploadTime, uploadCtx.lastUploadResults, currentFolder, loadDirectory]);
 
-  const handleSwitchScope = async (orgId: string | null, force = false) => {
+  const handleSwitchScope = async (orgId: string | null, force = false, targetFolder = '') => {
     if (!force && orgId === selectedOrgId && (!orgId || orgVaultTicket?.orgId === orgId)) return;
     dirAbortRef.current?.abort();
     activeScopeOrgIdRef.current = orgId;
     setSwitchingScope(true);
     setSelectedOrgId(orgId);
+    if (orgId && activeTab === 'projects') {
+      setActiveTab('vault');
+    }
     setOrgVaultTicket(null);
     setFolders([]);
     setFiles([]);
-    setCurrentFolder('');
+    setCurrentFolder(targetFolder);
     setSelectedPaths(new Set());
 
     // Atualiza metadados customizados de pastas para o novo escopo
@@ -1500,7 +1516,7 @@ export function UserVaultWorkspace({
         setOrgVaultTicket(null);
         setUsedBytes(personalUsedBytes);
         setBreadcrumbs([{ name: userName ? `Cofre ${userName}` : 'Meus Arquivos', path: '' }]);
-        await loadDirectory('', ticket);
+        await loadDirectory(targetFolder, ticket);
       } else {
         const org = localOrgs.find((o) => o.id === orgId);
         if (org) {
@@ -1515,7 +1531,7 @@ export function UserVaultWorkspace({
         if (res.ok && res.session?.vaultTicket?.ticket) {
           const nextOrgTicket = res.session.vaultTicket.ticket;
           setOrgVaultTicket({ orgId, ticket: nextOrgTicket });
-          await loadDirectory('', nextOrgTicket);
+          await loadDirectory(targetFolder, nextOrgTicket);
         } else {
           setDirError(res.error || 'Falha ao acessar o cofre da organização.');
           setLoadingDir(false);
@@ -1561,10 +1577,16 @@ export function UserVaultWorkspace({
 
   useEffect(() => {
     if (initialOrgId) {
-      void handleSwitchScope(initialOrgId, true);
+      void handleSwitchScope(initialOrgId, true, initialFolder);
+    } else if (initialFolder) {
+      if (selectedOrgId !== null) {
+        void handleSwitchScope(null, true, initialFolder);
+      } else {
+        void loadDirectory(initialFolder);
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialOrgId]);
+  }, [initialOrgId, initialFolder]);
 
 
   useEffect(() => {
@@ -2885,13 +2907,13 @@ export function UserVaultWorkspace({
               <span>Organizações</span>
             </Link>
             <Link
-              href={selectedOrg ? `/labdiv?org=${encodeURIComponent(selectedOrg.slug)}&view=studio` : '/labdiv?view=studio&scope=personal'}
+              href={selectedOrg ? `/labdiv?org=${encodeURIComponent(selectedOrg.slug)}&view=designer` : '/designer'}
               prefetch={true}
               className="flex items-center gap-2 px-4 py-1.5 rounded-xl text-xs font-bold text-fg-secondary hover:text-fg transition-colors"
-              title="Abrir HUB Studio (Criador Visual)"
+              title="Abrir Designer (Criador Visual)"
             >
               <span className="material-symbols-outlined text-[16px]">palette</span>
-              <span>Studio</span>
+              <span>Designer</span>
             </Link>
           </div>
         </div>
@@ -3018,6 +3040,21 @@ export function UserVaultWorkspace({
             </span>
             <span>{selectedOrg ? `Cofre ${selectedOrg.name}` : (userName ? `Cofre ${userName}` : 'Meu Espaço')}</span>
           </button>
+
+          {!selectedOrgId && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('projects')}
+              className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer ${
+                activeTab === 'projects'
+                  ? 'bg-[#FFCC00] text-[#121212]'
+                  : 'bg-surface text-fg-secondary hover:text-fg hover:bg-surface-hover border border-border-subtle'
+              }`}
+            >
+              <span className="material-symbols-outlined text-[18px]">view_kanban</span>
+              <span>Projetos Pessoais</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -3581,6 +3618,18 @@ export function UserVaultWorkspace({
                     </button>
                   </React.Fragment>
                 ))}
+                {currentFolder && (
+                  <div className="ml-2 pl-2 border-l border-border-subtle">
+                    <TagPicker
+                      entityType="vault_entry"
+                      entityId={buildVaultEntityId(selectedOrgId, currentFolder)}
+                      entityLabel={currentFolder.split('/').pop() || currentFolder}
+                      entityPath={currentFolder}
+                      organizationId={selectedOrgId}
+                      compact
+                    />
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -4570,6 +4619,7 @@ export function UserVaultWorkspace({
               }}
               onOpenEcosystemMenu={(entry) => handleSelectEntryForPreview(entry)}
               onEcosystemUpdated={() => void loadDirectory(currentFolder)}
+              organizationId={selectedOrgId}
             />
           </div>
         </div>
@@ -4725,6 +4775,23 @@ export function UserVaultWorkspace({
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {/* ABA: PROJETOS PESSOAIS & PASTAS (Modo Pessoal do /studio) */}
+      {!selectedOrgId && activeTab === 'projects' && (
+        <div className="bg-surface/60 border border-border-subtle rounded-2xl p-4">
+          <OrganizationBrandProvider orgSlug="personal">
+            <AurtisticStudioAdapterProvider orgSlug="personal" userId={profile.user_id}>
+              <StudioOrgProjectsHub
+                organizationId={null}
+                orgSlug="personal"
+                onOpenProject={(projectId) => {
+                  router.push(`/designer?scope=personal&projectId=${encodeURIComponent(projectId)}`);
+                }}
+              />
+            </AurtisticStudioAdapterProvider>
+          </OrganizationBrandProvider>
         </div>
       )}
 

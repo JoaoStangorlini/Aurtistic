@@ -250,6 +250,8 @@ export default function AurtisticNavbar() {
   const customLabels = profile?.features_config?.labels || {};
   const customLinks = profile?.features_config?.custom_links || {};
 
+  const orgsLabel = (!customLabels.organizacoes || customLabels.organizacoes === 'Gestão') ? 'Studio' : customLabels.organizacoes;
+
   const tabMetadata: Record<string, { name: string; href: string }> = {
     tasks: { name: customLabels.tasks || 'Tarefas', href: '/' },
     resumo: { 
@@ -258,8 +260,8 @@ export default function AurtisticNavbar() {
     },
     curriculo: { name: customLabels.curriculo || 'Currículo', href: '/curriculo' },
     portfolio: { name: customLabels.portfolio || 'Portfólio', href: '/portfolio' },
-    servidor: { name: customLabels.servidor || 'Meus Arquivos', href: '/servidor' },
-    organizacoes: { name: customLabels.organizacoes || 'Gestão', href: '/servidor' },
+    servidor: { name: customLabels.servidor || 'Meus Arquivos', href: '/studio' },
+    organizacoes: { name: orgsLabel, href: '/studio' },
     extra: { name: customLabels.extra || 'Aba Extra', href: customLinks.extra || '#' }
   };
 
@@ -289,10 +291,9 @@ export default function AurtisticNavbar() {
   const hasServidor = modulesConfig.servidor && activeTabs.includes('servidor');
   const hasOrgsOrServer = hasOrgs || hasServidor;
 
-  const isOrgsActive = pathname === '/labdiv' || pathname === '/organizacoes' || pathname === '/servidor';
-  // Cofre de Arquivos é sempre a landing padrão da aba Gestão; LabDiv é sub-aba dentro do Cofre
-  const orgsHref = hasOrgsOrServer ? '/servidor' : '/labdiv';
-  const orgsLabel = customLabels.organizacoes || 'Gestão';
+  const isOrgsActive = pathname === '/labdiv' || pathname === '/organizacoes' || pathname === '/studio' || pathname === '/servidor';
+  // Studio (Cofre + Organizações + Projetos) é a landing padrão; LabDiv é sub-aba dentro do Studio
+  const orgsHref = hasOrgsOrServer ? '/studio' : '/labdiv';
 
   const hasPortfolio = modulesConfig.portfolio && activeTabs.includes('portfolio');
   const hasCurriculo = modulesConfig.curriculo && activeTabs.includes('curriculo');
@@ -351,7 +352,7 @@ export default function AurtisticNavbar() {
             </Link>
           )}
 
-          {/* 2. Gestão (Cofre + Organizações unificados) */}
+          {/* 2. Studio (Cofre + Organizações + Projetos) */}
           {(hasServidor || hasOrgs) && (
             <Link 
               href={orgsHref}
@@ -361,7 +362,7 @@ export default function AurtisticNavbar() {
                   : 'text-fg-secondary hover:text-[var(--accent-primary)]'
               }`}
             >
-              {customLabels.organizacoes || 'Gestão'}
+              {orgsLabel}
             </Link>
           )}
 
@@ -548,7 +549,7 @@ export default function AurtisticNavbar() {
                       Espaço de Trabalho
                     </div>
                     <Link 
-                      href="/servidor"
+                      href="/studio"
                       onClick={() => setIsSettingsOpen(false)}
                       className="w-full text-left px-4 py-2 text-xs text-[var(--accent-secondary)] hover:bg-surface-hover transition-colors flex items-center gap-2.5 font-bold"
                     >
@@ -687,7 +688,7 @@ export default function AurtisticNavbar() {
             </Link>
           )}
 
-          {/* 2. Gestão (Cofre + Organizações) */}
+          {/* 2. Studio (Cofre + Organizações + Projetos) */}
           {(hasServidor || hasOrgs) && (
             <Link
               href={orgsHref}
@@ -696,11 +697,11 @@ export default function AurtisticNavbar() {
                   ? 'bg-[var(--accent-primary)]/20 text-[var(--accent-primary)] px-4 py-2 gap-1.5'
                   : 'text-fg-muted hover:text-fg px-3 py-2'
               }`}
-              title="Gestão"
+              title="Studio"
             >
               <span className="material-symbols-outlined text-[20px]">folder_managed</span>
               {isOrgsActive && (
-                <span className="text-xs font-bold whitespace-nowrap">Gestão</span>
+                <span className="text-xs font-bold whitespace-nowrap">Studio</span>
               )}
             </Link>
           )}

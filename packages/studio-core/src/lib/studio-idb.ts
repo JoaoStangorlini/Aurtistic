@@ -102,13 +102,28 @@ export function sanitizeDraftForStorage(draft: StudioDraft): StudioDraft {
       layers: (Array.isArray(s.layers) ? s.layers : []).map((l) => {
         if (l.type === 'image') {
           const img = l as StudioImageLayer;
+          const cleanMasks = Array.isArray(img.masks)
+            ? img.masks.map((m) => {
+                if (m.vaultRelativePath || m.assetId) {
+                  return {
+                    ...m,
+                    resolvedUrl: undefined,
+                    localMaskDataUrl: m.vaultRelativePath ? undefined : m.localMaskDataUrl,
+                  };
+                }
+                return { ...m, resolvedUrl: undefined };
+              })
+            : undefined;
           const rel = img.vaultRef?.relativePath || img.vaultRelativePath;
           if (rel && (img.src.startsWith('blob:') || img.src.includes('ticket='))) {
-            return { ...img, vaultRelativePath: rel, src: rel, resolvedUrl: undefined };
+            return { ...img, vaultRelativePath: rel, src: rel, resolvedUrl: undefined, masks: cleanMasks };
           }
           // Nunca persistir blob: efêmera sem referência do Cofre (quebra após reload)
           if (img.src.startsWith('blob:')) {
-            return { ...img, src: rel || '', resolvedUrl: undefined };
+            return { ...img, src: rel || '', resolvedUrl: undefined, masks: cleanMasks };
+          }
+          if (cleanMasks) {
+            return { ...img, masks: cleanMasks };
           }
         }
         return l;
@@ -230,14 +245,14 @@ export async function listVersionsFromIdb(
 }
 
 export async function getDraftFromIdb(
-  slotIndex: 1 | 2 | 3,
+  slotOrDraftId: number | string,
   scopeKey?: string,
   userId?: string | null,
   deps?: StudioIdbDeps
 ): Promise<StudioDraft | null> {
   try {
     const db = await openDb(deps?.indexedDB);
-    const key = buildStorageKey(scopeKey, slotIndex, userId);
+    const key = buildStorageKey(scopeKey, slotOrDraftId, userId);
     return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
@@ -274,7 +289,11 @@ export async function getAllDraftsFromIdb(
           if (cleanUserId) {
             arr = arr.filter((d) => matchesDraftUser(d, cleanUserId));
           }
-          resolve(arr.map(rehydrateDraft).sort((a, b) => a.slotIndex - b.slotIndex));
+          resolve(
+            arr
+              .map(rehydrateDraft)
+              .sort((a, b) => (Date.parse(b.updatedAt || '0') || 0) - (Date.parse(a.updatedAt || '0') || 0))
+          );
         };
         req.onerror = () => reject(req.error);
       } else {
@@ -287,7 +306,11 @@ export async function getAllDraftsFromIdb(
           if (cleanUserId) {
             arr = arr.filter((d) => matchesDraftUser(d, cleanUserId));
           }
-          resolve(arr.map(rehydrateDraft).sort((a, b) => a.slotIndex - b.slotIndex));
+          resolve(
+            arr
+              .map(rehydrateDraft)
+              .sort((a, b) => (Date.parse(b.updatedAt || '0') || 0) - (Date.parse(a.updatedAt || '0') || 0))
+          );
         };
         req.onerror = () => reject(req.error);
       }
@@ -298,14 +321,15 @@ export async function getAllDraftsFromIdb(
 }
 
 export async function deleteDraftFromIdb(
-  slotIndex: 1 | 2 | 3,
+  slotOrDraftId: number | string,
   scopeKey?: string,
   userId?: string | null,
-  deps?: StudioIdbDeps
+  deps?: StudioIdbDeps,
+  storageKeyOverride?: string
 ): Promise<void> {
   try {
     const db = await openDb(deps?.indexedDB);
-    const key = buildStorageKey(scopeKey, slotIndex, userId);
+    const key = storageKeyOverride || buildStorageKey(scopeKey, slotOrDraftId, userId);
     return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);

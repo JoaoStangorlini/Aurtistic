@@ -213,7 +213,7 @@ export function StudioProjectShellView() {
     projectType: StudioProjectType;
   }): Promise<{ ok: boolean; error?: string }> => {
     const res = await adapter.projects.create({
-      organizationId: project.organization_id,
+      organizationId: project.organization_id || '',
       title: input.title,
       projectType: input.projectType,
       initialPhase: 'sugestao',
@@ -466,7 +466,7 @@ export function StudioProjectShellView() {
                         O que deseja criar ou editar?
                       </h4>
                       <p className="text-[11px] text-fg-muted">
-                        Ao finalizar no Studio, o material volta automaticamente para visualização aqui no projeto (sem ir direto para publicação).
+                        Ao finalizar no Designer, o material volta automaticamente para visualização aqui no projeto (sem ir direto para publicação).
                       </p>
                     </div>
                   </div>
@@ -746,7 +746,7 @@ export function StudioProjectShellView() {
         isOpen={driveDrawerOpen}
         onClose={() => setDriveDrawerOpen(false)}
         scope={project.organization_id ? 'org' : 'personal'}
-        organizationId={project.organization_id}
+        organizationId={project.organization_id || ''}
         orgSlug={detail.organizationSlug || orgSlug || ''}
         userId={currentUserId}
         projectId={project.id}

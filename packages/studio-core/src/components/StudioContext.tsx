@@ -81,6 +81,7 @@ interface StudioContextValue {
   addSlide: (initialLayers?: StudioLayer[]) => void;
   duplicateSlide: (slideId: string) => void;
   removeSlide: (slideId: string) => void;
+  reorderSlides: (fromIndex: number, toIndex: number) => void;
   editingTextLayerId: string | null;
   setEditingTextLayerId: (id: string | null) => void;
   textEditorRef: React.MutableRefObject<HTMLTextAreaElement | null>;
@@ -141,8 +142,8 @@ interface StudioContextValue {
   unfitFromShape: (shapeId: string, kind: 'image' | 'text' | 'all') => void;
   mergeSelectedLayers: () => void;
   drafts: StudioDraft[];
-  activeDraftSlot: 1 | 2 | 3 | null;
-  setActiveDraftSlot: (slot: 1 | 2 | 3 | null) => void;
+  activeDraftSlot: number | null;
+  setActiveDraftSlot: (slot: number | null) => void;
   activeDraftId: string | null;
   activeEditorType: StudioEditorType;
   setActiveEditorType: (t: StudioEditorType) => void;
@@ -155,15 +156,20 @@ interface StudioContextValue {
   hydrationError: string | null;
   activeSessionKey: string;
   retryHydration: () => void;
-  renameDraft: (target: { draftId?: string; slotIndex?: 1 | 2 | 3 }, nextTitle: string) => Promise<boolean>;
-  ensureActiveDraftSlot: () => 1 | 2 | 3;
+  renameDraft: (target: { draftId?: string; slotIndex?: number }, nextTitle: string) => Promise<boolean>;
+  ensureActiveDraftSlot: () => number;
   loadDraft: (draft: StudioDraft) => void;
   loadTemplate: (template: StudioTemplate) => void;
-  saveCurrentToDraftSlot: (slot: 1 | 2 | 3, title?: string) => void;
-  deleteDraftSlot: (slot: 1 | 2 | 3) => void;
+  saveCurrentToDraftSlot: (slot: number, title?: string) => void;
+  deleteDraftSlot: (slot: number, target?: { draftId?: string; dbId?: string; storageKey?: string }) => void;
+  duplicateDraft: (draft: StudioDraft) => Promise<void>;
+  moveDraftToTrash: (draft: StudioDraft) => Promise<boolean>;
+  restoreDraftFromTrash: (draft: StudioDraft) => Promise<boolean>;
   resetToBlank: (aspect: AspectRatioKey, projectTypeOverride?: StudioProjectType | null) => void;
   maskModalLayerId: string | null;
   setMaskModalLayerId: (id: string | null) => void;
+  maskModalMaskId: string | null;
+  setMaskModalMaskId: (id: string | null) => void;
   activeOverlay: StudioGuideOverlayMode;
   setActiveOverlay: (ov: StudioGuideOverlayMode) => void;
   goldenSpiralQuadrant: 0 | 1 | 2 | 3;
@@ -254,8 +260,9 @@ export function StudioProvider({
     setSelectedLayerIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }, []);
   const [maskModalLayerId, setMaskModalLayerId] = useState<string | null>(null);
+  const [maskModalMaskId, setMaskModalMaskId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<StudioDraft[]>([]);
-  const [activeDraftSlot, setActiveDraftSlot] = useState<1 | 2 | 3 | null>(null);
+  const [activeDraftSlot, setActiveDraftSlot] = useState<number | null>(null);
   const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
   const [activeEditorType, setActiveEditorType] = useState<StudioEditorType>('imagem');
   const [draftTitle, setDraftTitleState] = useState<string>(() => buildDefaultDraftTitle('imagem'));
@@ -570,28 +577,34 @@ export function StudioProvider({
   useEffect(() => {
     if (typeof document === 'undefined') return;
     if (stage === 'editor' && draftTitle.trim()) {
-      document.title = `${draftTitle.trim()} · Studio`;
+      document.title = `${draftTitle.trim()} · Designer`;
     }
   }, [stage, draftTitle]);
 
   const mergeDraftLists = useCallback((localList: StudioDraft[], remoteList: StudioDraft[]): StudioDraft[] => {
-    const bySlot = new Map<number, StudioDraft>();
+    const byKey = new Map<string, StudioDraft>();
+    const getDraftMergeKey = (d: StudioDraft) =>
+      d.draftId || d.id || `slot:${d.slotIndex}`;
+
     for (const d of remoteList) {
-      bySlot.set(d.slotIndex, rehydrateDraft(d));
+      byKey.set(getDraftMergeKey(d), rehydrateDraft(d));
     }
     for (const d of localList) {
-      const existing = bySlot.get(d.slotIndex);
+      const key = getDraftMergeKey(d);
+      const existing = byKey.get(key);
       if (!existing) {
-        bySlot.set(d.slotIndex, rehydrateDraft(d));
+        byKey.set(key, rehydrateDraft(d));
         continue;
       }
       const localMs = Date.parse(d.updatedAt || '0') || 0;
       const remoteMs = Date.parse(existing.updatedAt || '0') || 0;
       if (localMs > remoteMs) {
-        bySlot.set(d.slotIndex, rehydrateDraft(d));
+        byKey.set(key, rehydrateDraft(d));
       }
     }
-    return Array.from(bySlot.values()).sort((a, b) => a.slotIndex - b.slotIndex).slice(0, 3);
+    return Array.from(byKey.values()).sort(
+      (a, b) => (Date.parse(b.updatedAt || '0') || 0) - (Date.parse(a.updatedAt || '0') || 0)
+    );
   }, []);
 
   useEffect(() => {
@@ -610,8 +623,8 @@ export function StudioProvider({
         const qMode = url.searchParams.get('studioMode') as StudioEditorType | null;
 
         let targetStage: StudioStage | null = qStage;
-        let targetSlot: 1 | 2 | 3 | null =
-          qSlot === 1 || qSlot === 2 || qSlot === 3 ? (qSlot as 1 | 2 | 3) : null;
+        let targetSlot: number | null =
+          Number.isInteger(qSlot) && qSlot >= 1 ? qSlot : null;
         let targetDraftId: string | null = qDraftId;
         let targetProject: string | null = qProject;
 
@@ -785,22 +798,10 @@ export function StudioProvider({
     }
   }, [stage, activeDraftSlot, activeDraftId, activeProjectId, activeEditorType, sessionStorageKey]);
 
-  const ensureActiveDraftSlot = useCallback((): 1 | 2 | 3 => {
+  const ensureActiveDraftSlot = useCallback((): number => {
     if (activeDraftSlot) return activeDraftSlot;
-    const used = new Set(drafts.map((d) => d.slotIndex));
-    let chosen: 1 | 2 | 3 = 1;
-    for (const s of [1, 2, 3] as const) {
-      if (!used.has(s)) {
-        chosen = s;
-        break;
-      }
-    }
-    if (used.size >= 3) {
-      const oldest = [...drafts].sort(
-        (a, b) => (Date.parse(a.updatedAt || '0') || 0) - (Date.parse(b.updatedAt || '0') || 0)
-      )[0];
-      chosen = oldest?.slotIndex || 1;
-    }
+    const maxSlot = drafts.reduce((max, d) => Math.max(max, Number(d.slotIndex) || 0), 0);
+    const chosen = maxSlot + 1;
     setActiveDraftSlot(chosen);
     return chosen;
   }, [activeDraftSlot, drafts]);
@@ -997,6 +998,17 @@ export function StudioProvider({
       const filtered = prev.filter((s) => s.id !== id);
       setActiveSlideId(filtered[0].id);
       return filtered;
+    });
+  }, [commitHistorySnapshot]);
+
+  const reorderSlides = useCallback((fromIndex: number, toIndex: number) => {
+    setSlides((prev) => {
+      if (fromIndex < 0 || toIndex < 0 || fromIndex >= prev.length || toIndex >= prev.length || fromIndex === toIndex) return prev;
+      commitHistorySnapshot(prev, 'Reordenar Telas');
+      const next = [...prev];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
+      return next;
     });
   }, [commitHistorySnapshot]);
 
@@ -1655,7 +1667,7 @@ export function StudioProvider({
     const innerH = Math.max(0.04, shape.height - padY * 2);
 
     const fillHex = (shape.fillColor || '').replace('#', '');
-    let isLightCard = shape.shapeType === 'whiteboard-card';
+    let isLightCard = shape.shapeType === 'whiteboard-card' || (shape.shapeType === 'board' && shape.boardVariant !== 'blackboard');
     if (!isLightCard && /^[0-9a-f]{6}$/i.test(fillHex)) {
       const r = parseInt(fillHex.slice(0, 2), 16);
       const g = parseInt(fillHex.slice(2, 4), 16);
@@ -2219,8 +2231,10 @@ export function StudioProvider({
     });
   }, [orgSlug, organizationId, tokens, scopeKey, clearHistoryAndAssets, adapter, setSelectedLayerId]);
 
-  const saveCurrentToDraftSlot = useCallback((slot: 1 | 2 | 3, title?: string) => {
-    const existing = drafts.find((d) => d.slotIndex === slot);
+  const saveCurrentToDraftSlot = useCallback((slot: number, title?: string) => {
+    const existing =
+      (activeDraftId ? drafts.find((d) => d.draftId === activeDraftId || d.id === activeDraftId) : undefined) ||
+      drafts.find((d) => d.slotIndex === slot);
     const nextDraftId = activeDraftId || existing?.draftId || existing?.id || generateStudioDraftId();
     const effectiveTitle = (title || draftTitle || existing?.title || buildDefaultDraftTitle(activeEditorType)).trim();
     const newDraft: StudioDraft = {
@@ -2251,8 +2265,12 @@ export function StudioProvider({
       .then((r) => setEdgeSyncStatus(r.ok ? 'online' : 'offline'))
       .catch(() => setEdgeSyncStatus('offline'));
     setDrafts((prev) => {
-      const filtered = prev.filter((d) => d.slotIndex !== slot);
-      return [...filtered, newDraft].sort((a, b) => a.slotIndex - b.slotIndex).slice(0, 3);
+      const filtered = prev.filter((d) =>
+        nextDraftId ? d.draftId !== nextDraftId && d.id !== nextDraftId : d.slotIndex !== slot
+      );
+      return [newDraft, ...filtered].sort(
+        (a, b) => (Date.parse(b.updatedAt || '0') || 0) - (Date.parse(a.updatedAt || '0') || 0)
+      );
     });
     setActiveDraftId(nextDraftId);
     setActiveDraftSlot(slot);
@@ -2264,7 +2282,7 @@ export function StudioProvider({
   }, [aspectRatio, slides, orgSlug, tokens.themeId, scope, scopeKey, userId, drafts, adapter, activeDraftId, draftTitle, activeEditorType, isCustomTitle, draftStatus]);
 
   const renameDraft = useCallback(async (
-    target: { draftId?: string; slotIndex?: 1 | 2 | 3 },
+    target: { draftId?: string; slotIndex?: number },
     nextTitle: string
   ): Promise<boolean> => {
     const clean = nextTitle.trim().slice(0, 120);
@@ -2301,19 +2319,123 @@ export function StudioProvider({
     return true;
   }, [orgSlug, tokens.themeId, scope, scopeKey, userId, activeDraftId, activeDraftSlot, adapter]);
 
-  const deleteDraftSlot = useCallback((slot: 1 | 2 | 3) => {
-    deleteDraftFromIdb(slot, scopeKey);
+  const deleteDraftSlot = useCallback((
+    slot: number,
+    target?: { draftId?: string; dbId?: string; storageKey?: string }
+  ) => {
+    const targetDraftId = target?.draftId;
+    void deleteDraftFromIdb(targetDraftId || slot, scopeKey, userId, undefined, target?.storageKey);
     const slug = orgSlug || tokens.themeId;
     adapter.drafts
       .remove({
         slotIndex: slot,
+        draftId: target?.dbId || targetDraftId,
         orgSlug: scope === 'personal' ? 'personal' : slug,
         scope,
       })
       .catch(() => {});
-    setDrafts((prev) => prev.filter((d) => d.slotIndex !== slot));
-    if (activeDraftSlot === slot) setActiveDraftSlot(null);
-  }, [activeDraftSlot, orgSlug, tokens.themeId, scope, scopeKey, adapter]);
+    setDrafts((prev) =>
+      prev.filter((d) => {
+        if (target?.dbId && d.dbId === target.dbId) return false;
+        if (targetDraftId && (d.draftId === targetDraftId || d.id === targetDraftId)) return false;
+        if (!targetDraftId && !target?.dbId && d.slotIndex === slot) return false;
+        return true;
+      })
+    );
+    if ((targetDraftId && activeDraftId === targetDraftId) || (!targetDraftId && activeDraftSlot === slot)) {
+      setActiveDraftSlot(null);
+      setActiveDraftId(null);
+    }
+  }, [activeDraftId, activeDraftSlot, orgSlug, tokens.themeId, scope, scopeKey, userId, adapter]);
+
+  const duplicateDraft = useCallback(async (source: StudioDraft): Promise<void> => {
+    const nextDraftId = generateStudioDraftId();
+    const maxSlot = drafts.reduce((max, d) => Math.max(max, Number(d.slotIndex) || 0), 0);
+    const nextSlot = maxSlot + 1;
+    const editorType = source.editorType || activeEditorType;
+    const nowIso = new Date().toISOString();
+    const copyDraft: StudioDraft = {
+      ...source,
+      id: nextDraftId,
+      draftId: nextDraftId,
+      dbId: undefined,
+      slotIndex: nextSlot,
+      title: `${source.title || 'Rascunho'} (Cópia)`.slice(0, 120),
+      isCustomTitle: true,
+      updatedAt: nowIso,
+      deletedAt: null,
+      deletedBy: null,
+      storageKey: `${scopeKey}:${editorType}:${nextDraftId}`,
+    };
+    void saveDraftToIdb(copyDraft, scopeKey, userId);
+    setDrafts((prev) => [copyDraft, ...prev]);
+    const slug = orgSlug || tokens.themeId;
+    await adapter.drafts
+      .save({
+        slotIndex: nextSlot,
+        orgSlug: scope === 'personal' ? 'personal' : slug,
+        scope,
+        scopeKey,
+        draft: copyDraft,
+      })
+      .catch(() => {});
+  }, [drafts, activeEditorType, scopeKey, userId, orgSlug, tokens.themeId, scope, adapter]);
+
+  const moveDraftToTrash = useCallback(async (target: StudioDraft): Promise<boolean> => {
+    const targetDraftId = target.dbId || target.draftId || target.id;
+    void deleteDraftFromIdb(target.draftId || target.id || target.slotIndex, scopeKey, userId, undefined, target.storageKey);
+    const slug = orgSlug || tokens.themeId;
+    let ok = true;
+    if (adapter.drafts.moveToTrash) {
+      const res = await adapter.drafts
+        .moveToTrash({
+          draftId: targetDraftId,
+          slotIndex: target.slotIndex,
+          orgSlug: scope === 'personal' ? 'personal' : slug,
+          scope,
+        })
+        .catch(() => ({ ok: false }));
+      ok = Boolean(res.ok);
+    }
+    if (ok) {
+      setDrafts((prev) =>
+        prev.filter((d) => {
+          if (target.dbId && d.dbId === target.dbId) return false;
+          if (target.draftId && (d.draftId === target.draftId || d.id === target.draftId)) return false;
+          return d.id !== target.id;
+        })
+      );
+      if (activeDraftId && (activeDraftId === target.draftId || activeDraftId === target.id)) {
+        setActiveDraftId(null);
+        setActiveDraftSlot(null);
+      }
+    }
+    return ok;
+  }, [scopeKey, userId, orgSlug, tokens.themeId, scope, adapter, activeDraftId]);
+
+  const restoreDraftFromTrash = useCallback(async (target: StudioDraft): Promise<boolean> => {
+    const targetDraftId = target.dbId || target.draftId || target.id;
+    const slug = orgSlug || tokens.themeId;
+    if (!adapter.drafts.restore || !targetDraftId) return false;
+    const res = await adapter.drafts
+      .restore({
+        draftId: targetDraftId,
+        orgSlug: scope === 'personal' ? 'personal' : slug,
+        scope,
+      })
+      .catch(() => ({ ok: false }));
+    if (res.ok) {
+      const restored: StudioDraft = {
+        ...target,
+        deletedAt: null,
+        deletedBy: null,
+        updatedAt: new Date().toISOString(),
+      };
+      void saveDraftToIdb(restored, scopeKey, userId);
+      setDrafts((prev) => [restored, ...prev.filter((d) => d.id !== restored.id && d.draftId !== restored.draftId)]);
+    }
+    return Boolean(res.ok);
+  }, [orgSlug, tokens.themeId, scope, scopeKey, userId, adapter]);
 
   // Auto-save gerenciado por useStudioAutoSave (em StudioWorkspaceView) — bloco removido para evitar duplicação
 
@@ -2365,6 +2487,8 @@ export function StudioProvider({
   const loadProjectCanvas = useCallback(
     (projectSlides: StudioSlide[], aspect: AspectRatioKey, projectType?: StudioProjectType | null) => {
       loadAbortRef.current?.abort();
+      const controller = new AbortController();
+      loadAbortRef.current = controller;
       clearStudioRenderCache();
       clearHistoryAndAssets();
       setViewportZoom(1);
@@ -2392,8 +2516,50 @@ export function StudioProvider({
       setSelectedLayerId(null);
       setActiveDraftSlot(null);
       setStage('editor');
+
+      const hasVaultAssets = norm.slides.some((s) =>
+        s.layers.some(
+          (l) =>
+            l.type === 'image' &&
+            (Boolean((l as StudioImageLayer).vaultRelativePath && !(l as StudioImageLayer).vaultRelativePath?.startsWith('http')) ||
+              (Array.isArray((l as StudioImageLayer).masks) &&
+                (l as StudioImageLayer).masks!.some((m) => Boolean(m.vaultRelativePath && !m.vaultRelativePath.startsWith('http')))))
+        )
+      );
+      if (hasVaultAssets) {
+        const slug = orgSlug || tokens.themeId;
+        const loadSeqProj = ++loadSeqRef.current;
+        adapter.drafts
+          .rehydrate(
+            {
+              id: `proj-${loadSeqProj}`,
+              slotIndex: 1,
+              title: '',
+              aspectRatio: aspect,
+              updatedAt: '',
+              slides: norm.slides,
+            },
+            slug,
+            organizationId || undefined
+          )
+          .then((res) => {
+            if (controller.signal.aborted || loadSeqProj !== loadSeqRef.current) return;
+            if (res?.ok && res.draft) {
+              const reNorm = normalizeHydratedSlides(
+                res.draft.slides,
+                () => createDefaultSlide(`slide-${crypto.randomUUID()}`, aspect, tokens),
+                norm.activeSlideId
+              );
+              setSlides(reNorm.slides);
+              setActiveSlideId(reNorm.activeSlideId);
+            }
+          })
+          .catch(() => {
+            // Mantém os slides já carregados caso falhe a reidratação de ticket
+          });
+      }
     },
-    [tokens, clearHistoryAndAssets, setSelectedLayerId]
+    [tokens, orgSlug, organizationId, adapter, clearHistoryAndAssets, setSelectedLayerId]
   );
 
   return (
@@ -2403,7 +2569,7 @@ export function StudioProvider({
         aspectRatio, setAspectRatio, formatMeta, setFormatMeta, resolvedFormat, activeProjectType, adaptFormatTo,
         slides, activeSlideId, activeSlide, setActiveSlideId,
         selectedLayerId, selectedLayerIds, selectedLayer, setSelectedLayerId, setSelectedLayerIds, toggleLayerSelection,
-        updateSlide, addSlide, duplicateSlide, removeSlide,
+        updateSlide, addSlide, duplicateSlide, removeSlide, reorderSlides,
         editingTextLayerId, setEditingTextLayerId, textEditorRef, insertTextSnippet,
         isBrushMode, setIsBrushMode, activeBrush, setActiveBrush, brushColor, setBrushColor,
         brushSize, setBrushSize, brushOpacity, setBrushOpacity, brushDrawerCollapsed, setBrushDrawerCollapsed,
@@ -2415,8 +2581,8 @@ export function StudioProvider({
         drafts, activeDraftSlot, setActiveDraftSlot, activeDraftId, activeEditorType, setActiveEditorType,
         draftTitle, setDraftTitle, isCustomTitle, draftStatus, isHydrating, hydratedKey, hydrationError,
         activeSessionKey, retryHydration, renameDraft,
-        ensureActiveDraftSlot, loadDraft, loadTemplate, saveCurrentToDraftSlot, deleteDraftSlot, resetToBlank,
-        maskModalLayerId, setMaskModalLayerId, activeOverlay, setActiveOverlay,
+        ensureActiveDraftSlot, loadDraft, loadTemplate, saveCurrentToDraftSlot, deleteDraftSlot, duplicateDraft, moveDraftToTrash, restoreDraftFromTrash, resetToBlank,
+        maskModalLayerId, setMaskModalLayerId, maskModalMaskId, setMaskModalMaskId, activeOverlay, setActiveOverlay,
         goldenSpiralQuadrant, setGoldenSpiralQuadrant, showCompositionTips, setShowCompositionTips,
         snapEnabled, setSnapEnabled, isHandTool, setIsHandTool, viewportZoom, setViewportZoom,
         viewportPan, setViewportPan, resetViewport,

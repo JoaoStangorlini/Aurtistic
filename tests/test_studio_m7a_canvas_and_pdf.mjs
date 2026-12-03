@@ -201,7 +201,11 @@ async function runTests() {
       path.join(ROOT_DIR, 'packages/studio-core/src/components/StudioWorkspaceView.tsx'),
       'utf8'
     );
-    assert.ok(workspaceSrc.includes('Trifold') && workspaceSrc.includes('pageLimitReached'));
+    const stageComponentSrc = fs.readFileSync(
+      path.join(ROOT_DIR, 'packages/studio-core/src/components/StudioCanvasStage.tsx'),
+      'utf8'
+    );
+    assert.ok(workspaceSrc.includes('Trifold') && stageComponentSrc.includes('pageLimitReached'));
     assert.equal(/\b(alert|prompt|confirm)\s*\(/.test(workspaceSrc), false);
 
     const stripSrc = fs.readFileSync(

@@ -47,8 +47,8 @@ export default function Navbar({
       try {
         const { value: openTaskId } = await Preferences.get({ key: 'widget_action_open_task' });
         if (openTaskId) {
-          if (window.location.pathname !== '/servidor') {
-            router.push('/servidor');
+          if (window.location.pathname !== '/studio') {
+            router.push('/studio');
           }
         }
       } catch(e) {}
@@ -67,7 +67,7 @@ export default function Navbar({
 
   const PRIVATE_PREFIXES = [
     '/galeria', '/curriculo', '/portfolio', '/resumo', '/labdiv',
-    '/organizacoes', '/servidor', '/studio', '/admin', '/configuracoes-avancadas',
+    '/organizacoes', '/servidor', '/studio', '/designer', '/admin', '/configuracoes-avancadas',
     '/configurar-notificacoes', '/configurar-widget', '/exportar-importar',
     '/relatar-bug', '/aurtistic', '/auth',
   ];
@@ -114,11 +114,11 @@ export default function Navbar({
   return (
     <>
     <header className="sticky top-0 w-full z-50 bg-app/80 backdrop-blur-xl border-b border-border-subtle shrink-0">
-      <div className="flex justify-between items-center px-6 py-4 max-w-7xl mx-auto w-full gap-4">
+      <div className="flex justify-between items-center px-3 sm:px-6 py-3 sm:py-4 max-w-7xl mx-auto w-full gap-2 sm:gap-4 overflow-hidden">
         
         {/* Left: Logo */}
-        <div className="flex justify-start items-center gap-4">
-          <Link href="/" className="text-xl font-['Bukra'] font-black tracking-tighter text-[#FFCC00]">
+        <div className="flex justify-start items-center gap-2 sm:gap-4 min-w-0">
+          <Link href="/" className="text-base sm:text-xl font-['Bukra'] font-black tracking-tighter text-[#FFCC00] truncate">
             stangorlini.web
           </Link>
         </div>
@@ -145,7 +145,7 @@ export default function Navbar({
         </nav>
 
         {/* Right: Search & ID */}
-        <div className="flex justify-end items-center gap-4">
+        <div className="flex justify-end items-center gap-1.5 sm:gap-4 shrink-0">
           <div className="relative hidden lg:block w-[200px]">
             <span className="material-symbols-outlined absolute left-2.5 top-1.5 text-fg-muted text-[18px]">search</span>
             <input 

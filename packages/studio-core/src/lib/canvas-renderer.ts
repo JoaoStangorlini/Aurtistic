@@ -1,12 +1,13 @@
 // Este programa é um software livre (Licença AGPLv3)
 import type {
   StudioSlide, StudioImageLayer, StudioTextLayer, StudioShapeLayer,
-  StudioLogoLayer, StudioMathLayer, StudioLayerFilterConfig, StudioMaskPresetConfig, StudioDrawingLayer
+  StudioLogoLayer, StudioMathLayer, StudioLayerFilterConfig, StudioMaskPresetConfig, StudioMaskItem, StudioDrawingLayer
 } from '../components/types';
 import type { OrgBrandTokens } from './org-brand-tokens';
 import { renderTokenizedRichTextCanvas } from './canvas-tokenized-text';
 import { renderLatexFormula } from './latex-canvas-renderer';
 import { renderDrawingLayer } from './drawing-renderer';
+import { hydrateMaskUrlFromCache } from './smart-segmentation';
 import {
   buildCompositeLut,
   applyCompositeLutToContext,
@@ -62,6 +63,13 @@ export async function preloadSlideAssets(slide: StudioSlide): Promise<void> {
       if (imgLayer.src && imgLayer.src !== effectiveSrc) promises.push(preloadImage(imgLayer.src).catch(() => {}));
       if (imgLayer.fallbackUrl) promises.push(preloadImage(imgLayer.fallbackUrl).catch(() => {}));
       if (imgLayer.maskDataUrl) promises.push(preloadImage(imgLayer.maskDataUrl).catch(() => {}));
+      if (Array.isArray(imgLayer.masks)) {
+        for (const m of imgLayer.masks) {
+          if (!m.visible) continue;
+          const mSrc = m.resolvedUrl || m.localMaskDataUrl;
+          if (mSrc) promises.push(preloadImage(mSrc).catch(() => {}));
+        }
+      }
     } else if (layer.type === 'logo') {
       const logoLayer = layer as StudioLogoLayer;
       const srcUrl = logoLayer.src || (logoLayer.preset === 'org-logo' ? '/labdiv-logo.png' : null);
@@ -207,7 +215,8 @@ function renderImageWithMask(
   const zW = drawW;
   const zH = drawH;
   const f = layer.filters;
-  const selectiveEdit = f?.targetMaskAreaOnly && f?.isCutoutMask === false && maskImg;
+  const visibleMasks = Array.isArray(layer.masks) ? layer.masks.filter((m) => m.visible) : [];
+  const selectiveEdit = f?.targetMaskAreaOnly && f?.isCutoutMask === false && (Boolean(maskImg) || visibleMasks.length > 0);
 
   // Escala reduzida (0.35x) no pointermove contínuo para manter 60 FPS
   const scale = interactive ? 0.35 : 1;
@@ -253,10 +262,11 @@ function renderImageWithMask(
   }
 
   // Dirty Flag / Cache por camada: se assinatura não mudou, reaproveita buffer sem recalcular LUT/blur
+  const masksSig = visibleMasks.map((m) => `${m.id}:${m.kind}:${m.operation}:${m.inverted ? 1 : 0}:${m.feather || 0}:${m.angle || 0}:${m.position || 0}:${m.resolvedUrl || m.localMaskDataUrl || ''}`).join('|');
   const sig = JSON.stringify([
     img.src, sx, sy, sw, sh, x, y, w, h, zW, zH, zoom, layer.aspectFit || 'cover',
     layer.rotation, layer.flipH, layer.flipV, layer.skewX, layer.skewY,
-    layer.opacity, scale, layer.maskDataUrl || '', layer.maskPreset || null, f || null,
+    layer.opacity, scale, layer.maskDataUrl || '', layer.maskPreset || null, masksSig, f || null,
   ]);
   const cachedCanvas = getCachedLayerCanvas(layer.id, sig);
   const filterAlpha = (f?.filterOpacity ?? 100) / 100;
@@ -352,6 +362,11 @@ function renderImageWithMask(
       offCtx.globalCompositeOperation = 'destination-in';
       offCtx.drawImage(maskImg, x * scale, y * scale, w * scale, h * scale);
       offCtx.restore();
+    }
+
+    // Passo 4 do pipeline: Pilha de máscaras booleanas estilo Lightroom (add / subtract / intersect)
+    if (visibleMasks.length > 0) {
+      applyMaskStackToContext(offCtx, visibleMasks, x * scale, y * scale, w * scale, h * scale, bufW, bufH, scale);
     }
 
     // Armazena resultado no cache por camada (Dirty Flag)
@@ -477,6 +492,116 @@ function applyMaskPresetToContext(
   targetCtx.restore();
 }
 
+function applyMaskStackToContext(
+  targetCtx: CanvasRenderingContext2D,
+  masks: StudioMaskItem[],
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  bufW: number,
+  bufH: number,
+  scale: number
+) {
+  if (masks.length === 0 || typeof document === 'undefined') return;
+  const stackCanvas = document.createElement('canvas');
+  stackCanvas.width = bufW;
+  stackCanvas.height = bufH;
+  const sCtx = stackCanvas.getContext('2d');
+  if (!sCtx) return;
+
+  const itemCanvas = document.createElement('canvas');
+  itemCanvas.width = bufW;
+  itemCanvas.height = bufH;
+  const iCtx = itemCanvas.getContext('2d');
+  if (!iCtx) return;
+
+  let hasAny = false;
+  for (let idx = 0; idx < masks.length; idx++) {
+    const m = masks[idx];
+    iCtx.clearRect(0, 0, bufW, bufH);
+    let rendered = false;
+
+    if (m.kind === 'linear-gradient' || m.kind === 'radial-gradient') {
+      const cx = x + w / 2;
+      const cy = y + h / 2;
+      const featherPx = Math.max(0, (m.feather ?? 20) * scale);
+      if (m.kind === 'linear-gradient') {
+        const rad = (((m.angle ?? 180) - 90) * Math.PI) / 180;
+        const halfLen = Math.max(w, h) * 0.5;
+        const posRatio = Math.max(0.1, Math.min(0.9, (m.position ?? 50) / 100));
+        const grad = iCtx.createLinearGradient(
+          cx - Math.cos(rad) * halfLen,
+          cy - Math.sin(rad) * halfLen,
+          cx + Math.cos(rad) * halfLen,
+          cy + Math.sin(rad) * halfLen
+        );
+        const soft = Math.max(0.05, Math.min(0.45, featherPx / Math.max(100, halfLen * 2) + 0.12));
+        grad.addColorStop(0, 'rgba(255,255,255,1)');
+        grad.addColorStop(Math.max(0.01, posRatio - soft), 'rgba(255,255,255,1)');
+        grad.addColorStop(Math.min(0.99, posRatio + soft), 'rgba(255,255,255,0)');
+        grad.addColorStop(1, 'rgba(255,255,255,0)');
+        iCtx.fillStyle = grad;
+        iCtx.fillRect(x, y, w, h);
+        rendered = true;
+      } else {
+        const posRatio = Math.max(0.15, Math.min(0.95, (m.position ?? 55) / 100));
+        const maxR = Math.min(w, h) * 0.5;
+        const rInner = maxR * posRatio * 0.65;
+        const rOuter = Math.max(rInner + 4, maxR * (posRatio + 0.25));
+        const grad = iCtx.createRadialGradient(cx, cy, rInner, cx, cy, rOuter);
+        grad.addColorStop(0, 'rgba(255,255,255,1)');
+        grad.addColorStop(1, 'rgba(255,255,255,0)');
+        iCtx.fillStyle = grad;
+        iCtx.fillRect(x, y, w, h);
+        rendered = true;
+      }
+    } else {
+      const mSrc = m.resolvedUrl || m.localMaskDataUrl || '';
+      const mImg = mSrc ? getImageSync(mSrc) : null;
+      if (mImg && mImg.complete && mImg.naturalWidth > 0) {
+        const featherPx = Math.max(0, (m.feather || 0) * scale);
+        iCtx.save();
+        iCtx.filter = featherPx > 0 ? `blur(${featherPx}px)` : 'none';
+        iCtx.drawImage(mImg, x, y, w, h);
+        iCtx.restore();
+        rendered = true;
+      }
+    }
+
+    if (!rendered) continue;
+
+    if (m.inverted) {
+      iCtx.save();
+      iCtx.globalCompositeOperation = 'xor';
+      iCtx.fillStyle = '#ffffff';
+      iCtx.fillRect(x, y, w, h);
+      iCtx.restore();
+    }
+
+    sCtx.save();
+    if (!hasAny) {
+      sCtx.globalCompositeOperation = 'source-over';
+      hasAny = true;
+    } else if (m.operation === 'subtract') {
+      sCtx.globalCompositeOperation = 'destination-out';
+    } else if (m.operation === 'intersect') {
+      sCtx.globalCompositeOperation = 'destination-in';
+    } else {
+      sCtx.globalCompositeOperation = 'source-over';
+    }
+    sCtx.drawImage(itemCanvas, 0, 0);
+    sCtx.restore();
+  }
+
+  if (hasAny) {
+    targetCtx.save();
+    targetCtx.globalCompositeOperation = 'destination-in';
+    targetCtx.drawImage(stackCanvas, 0, 0);
+    targetCtx.restore();
+  }
+}
+
 function buildShapePath(ctx: CanvasRenderingContext2D, layer: StudioShapeLayer, x: number, y: number, w: number, h: number) {
   const t = layer.shapeType;
   ctx.beginPath();
@@ -511,11 +636,80 @@ function buildShapePath(ctx: CanvasRenderingContext2D, layer: StudioShapeLayer, 
     }
   } else {
     const maxR = Math.min(w, h) / 2;
-    const defaultR = t === 'whiteboard-card' ? 24 : 0;
+    const defaultR = t === 'whiteboard-card' || t === 'board' ? 24 : 0;
     const r = Math.max(0, Math.min(maxR, layer.borderRadius ?? defaultR));
     if (r > 0 && ctx.roundRect) ctx.roundRect(x, y, w, h, r);
     else ctx.rect(x, y, w, h);
   }
+}
+
+const boardTextureCache = new Map<'blackboard' | 'whiteboard', OffscreenCanvas | HTMLCanvasElement>();
+
+function seededRand(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function getBoardTextureCanvas(variant: 'blackboard' | 'whiteboard'): OffscreenCanvas | HTMLCanvasElement | null {
+  const cached = boardTextureCache.get(variant);
+  if (cached) return cached;
+
+  const size = 256;
+  let canvas: OffscreenCanvas | HTMLCanvasElement | null = null;
+  if (typeof OffscreenCanvas !== 'undefined') {
+    canvas = new OffscreenCanvas(size, size);
+  } else if (typeof document !== 'undefined') {
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    canvas = c;
+  }
+  if (!canvas) return null;
+
+  const ctx = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null;
+  if (!ctx) return null;
+
+  const rand = seededRand(variant === 'blackboard' ? 0x5141d20 : 0x7a2b91e);
+  if (variant === 'blackboard') {
+    ctx.fillStyle = '#11181c';
+    ctx.fillRect(0, 0, size, size);
+    // Poeira sutil de giz e grão de ardósia determinístico
+    for (let i = 0; i < 650; i++) {
+      const gx = rand() * size;
+      const gy = rand() * size;
+      const alpha = 0.015 + rand() * 0.04;
+      ctx.fillStyle = rand() > 0.35 ? `rgba(226,232,240,${alpha})` : `rgba(0,0,0,${alpha * 1.4})`;
+      ctx.fillRect(gx, gy, 1 + rand() * 1.5, 1 + rand() * 1.5);
+    }
+    ctx.strokeStyle = 'rgba(241,245,249,0.025)';
+    ctx.lineWidth = 10;
+    for (let i = 0; i < 6; i++) {
+      ctx.beginPath();
+      const sy = rand() * size;
+      ctx.moveTo(0, sy);
+      ctx.lineTo(size, sy + (rand() - 0.5) * 32);
+      ctx.stroke();
+    }
+  } else {
+    ctx.fillStyle = '#fafafa';
+    ctx.fillRect(0, 0, size, size);
+    // Micro-textura sutil de whiteboard
+    for (let i = 0; i < 320; i++) {
+      const gx = rand() * size;
+      const gy = rand() * size;
+      const alpha = 0.012 + rand() * 0.02;
+      ctx.fillStyle = `rgba(148,163,184,${alpha})`;
+      ctx.fillRect(gx, gy, 1.2, 1.2);
+    }
+  }
+
+  boardTextureCache.set(variant, canvas);
+  return canvas;
 }
 
 function drawArrowHead(ctx: CanvasRenderingContext2D, tipX: number, tipY: number, angle: number, size: number) {
@@ -990,6 +1184,36 @@ function renderVectorShape(ctx: CanvasRenderingContext2D, layer: StudioShapeLaye
     }
     buildShapePath(ctx, layer, x, y, w, h);
     ctx.fill();
+    if (t === 'board' || t === 'whiteboard-card') {
+      const variant: 'blackboard' | 'whiteboard' =
+        layer.boardVariant || (t === 'whiteboard-card' ? 'whiteboard' : 'blackboard');
+      const tex = getBoardTextureCanvas(variant);
+      if (tex) {
+        ctx.save();
+        buildShapePath(ctx, layer, x, y, w, h);
+        ctx.clip();
+        const pat = ctx.createPattern(tex as CanvasImageSource, 'repeat');
+        if (pat) {
+          ctx.globalAlpha = (layer.opacity ?? 1) * (variant === 'blackboard' ? 0.92 : 0.72);
+          ctx.fillStyle = pat;
+          ctx.fillRect(x, y, w, h);
+        }
+        // Reflexo sutil para whiteboard ou vinheta suave para ardósia
+        const sheen = ctx.createLinearGradient(x, y, x + w, y + h);
+        if (variant === 'whiteboard') {
+          sheen.addColorStop(0, 'rgba(255,255,255,0.38)');
+          sheen.addColorStop(0.45, 'rgba(255,255,255,0.04)');
+          sheen.addColorStop(1, 'rgba(203,213,225,0.14)');
+        } else {
+          sheen.addColorStop(0, 'rgba(255,255,255,0.05)');
+          sheen.addColorStop(0.5, 'rgba(0,0,0,0)');
+          sheen.addColorStop(1, 'rgba(0,0,0,0.22)');
+        }
+        ctx.fillStyle = sheen;
+        ctx.fillRect(x, y, w, h);
+        ctx.restore();
+      }
+    }
     ctx.restore();
   }
 
@@ -1173,6 +1397,24 @@ export function renderSlideToCanvas(
           });
       } else {
         if (imgLayer.maskDataUrl && !maskImg) { preloadImage(imgLayer.maskDataUrl).then(() => options?.onNeedRepaint?.()).catch(() => {}); }
+        if (Array.isArray(imgLayer.masks)) {
+          for (const m of imgLayer.masks) {
+            if (!m.visible) continue;
+            const mSrc = m.resolvedUrl || m.localMaskDataUrl;
+            if (mSrc && !getImageSync(mSrc)) {
+              preloadImage(mSrc).then(() => options?.onNeedRepaint?.()).catch(() => {});
+            } else if (!mSrc && m.assetId) {
+              hydrateMaskUrlFromCache(m.assetId)
+                .then((url) => {
+                  if (url) {
+                    m.resolvedUrl = url;
+                    return preloadImage(url).then(() => options?.onNeedRepaint?.());
+                  }
+                })
+                .catch(() => {});
+            }
+          }
+        }
         const effectiveImgLayer = options?.bypassPhotoFilters
           ? { ...imgLayer, filters: undefined }
           : { ...imgLayer, filters: composePhotoFilters(slide.globalFilters, imgLayer.filters) };

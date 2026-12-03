@@ -60,8 +60,9 @@ export interface StudioProjectCanvasPayload {
 
 export interface StudioProject {
   id: string;
-  organization_id: string;
+  organization_id: string | null;
   subteam_id?: string | null;
+  dimensao?: string | null;
   visibility?: ProjectVisibility;
   created_by?: string | null;
   owner_member_id?: string | null;
@@ -97,6 +98,22 @@ export interface StudioProject {
   video_timeline_version?: number;
   hub_post_metadata?: Record<string, unknown> | null;
   hub_channel?: StudioHubChannel | null;
+  folder_id?: string | null;
+  vault_relative_path?: string | null;
+  vault_sync_status?: 'synced' | 'pending' | 'error' | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StudioProjectFolder {
+  id: string;
+  organization_id: string | null;
+  owner_user_id: string;
+  parent_folder_id: string | null;
+  name: string;
+  dimensao?: string | null;
+  vault_relative_path?: string | null;
+  vault_sync_status?: 'synced' | 'pending' | 'error' | null;
   created_at: string;
   updated_at: string;
 }

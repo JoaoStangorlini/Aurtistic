@@ -232,7 +232,7 @@ export async function syncUserFileIndexAction(input: {
       .upsert(rowToUpsert, { onConflict: 'vault_scope_key,relative_path' });
   }
 
-  revalidatePath('/servidor');
+  revalidatePath('/studio');
   revalidatePath('/portfolio');
   revalidatePath('/curriculo');
   revalidatePath('/resumo');
@@ -426,7 +426,7 @@ export async function adminUpdateGovernanceAction(input: {
       revokeAll: input.approvalStatus === 'suspended',
     });
   }
-  revalidatePath('/servidor');
+  revalidatePath('/studio');
   return { ok: true, data };
 }
 
@@ -522,7 +522,7 @@ export async function syncLegacyPortfolioCatalogAction() {
     });
   }
 
-  revalidatePath('/servidor');
+  revalidatePath('/studio');
   revalidatePath('/portfolio');
   revalidatePath('/resumo');
   return { ok: true, importedCount };
@@ -655,7 +655,7 @@ export async function createShareLinkAction(input: {
     }
   }
 
-  revalidatePath('/servidor');
+  revalidatePath('/studio');
   return { ok: true, shareLink: data };
 }
 
@@ -674,7 +674,7 @@ export async function deleteShareLinkAction(shareId: string) {
     .eq('user_id', user.id);
 
   if (error) return { ok: false, error: error.message };
-  revalidatePath('/servidor');
+  revalidatePath('/studio');
   return { ok: true };
 }
 
@@ -756,7 +756,7 @@ export async function cascadeFolderUpdateAction(input: {
       }
     }
 
-    revalidatePath('/servidor');
+    revalidatePath('/studio');
     return { ok: true };
   } catch (err: unknown) {
     return { ok: false, error: err instanceof Error ? err.message : 'Falha na cascata.' };
@@ -779,7 +779,7 @@ export async function updateStoragePublicSlugAction(rawSlug: string) {
     .eq('user_id', user.id);
 
   if (error) return { ok: false, error: error.message };
-  revalidatePath('/servidor');
+  revalidatePath('/studio');
   revalidatePath('/portfolio');
   revalidatePath('/resumo');
   return { ok: true, publicSlug: check.data };
@@ -851,7 +851,7 @@ export async function requestEventQuotaBoostAction(input: {
 
     if (error) return { ok: false, error: error.message };
     if (boostRes && typeof boostRes === 'object' && 'expires_at' in boostRes) {
-      revalidatePath('/servidor');
+      revalidatePath('/studio');
       return {
         ok: true,
         expiresAt: (boostRes as any).expires_at,
@@ -860,7 +860,7 @@ export async function requestEventQuotaBoostAction(input: {
     }
   }
 
-  revalidatePath('/servidor');
+  revalidatePath('/studio');
   return { ok: true, expiresAt, boostBytes };
 }
 
@@ -938,7 +938,7 @@ export async function tagFolderDevicesAction(input: TagFolderDevicesInput) {
     if (!updErr) updatedCount++;
   }
 
-  revalidatePath('/servidor');
+  revalidatePath('/studio');
   revalidatePath('/portfolio');
   return { ok: true, count: updatedCount };
 }
@@ -958,7 +958,7 @@ export async function requestOrgVaultAccessAction(input: { organizationId: strin
     return { ok: false, error: error.message };
   }
 
-  revalidatePath('/servidor');
+  revalidatePath('/studio');
   return { ok: true, data };
 }
 
@@ -1483,7 +1483,7 @@ export async function syncShortcutInSupabaseAction(input: {
   );
 
   if (error) return { ok: false, error: error.message };
-  revalidatePath('/servidor');
+  revalidatePath('/studio');
   return { ok: true, relativePath: relRes.data, ownerUserId: user.id };
 }
 
@@ -1571,7 +1571,7 @@ export async function removeShortcutFromSupabaseAction(input: {
 
   const { error } = await delQuery;
   if (error) return { ok: false, error: error.message };
-  revalidatePath('/servidor');
+  revalidatePath('/studio');
   return { ok: true };
 }
 
@@ -1615,11 +1615,11 @@ export async function createOrgFolderShortcutAction(input: {
       ownerName,
     });
 
-    revalidatePath('/servidor');
+    revalidatePath('/studio');
     return { ok: true, shortcut: res.shortcut };
   } catch (err: unknown) {
     // Se edge server estiver offline, o registro no Supabase já garante funcionalidade no fallback
-    revalidatePath('/servidor');
+    revalidatePath('/studio');
     return { ok: true, error: err instanceof Error ? err.message : undefined };
   }
 }
@@ -1651,10 +1651,10 @@ export async function deleteOrgFolderShortcutAction(input: {
       shortcutPath: input.shortcutPath,
     });
 
-    revalidatePath('/servidor');
+    revalidatePath('/studio');
     return { ok: true };
   } catch {
-    revalidatePath('/servidor');
+    revalidatePath('/studio');
     return { ok: true };
   }
 }

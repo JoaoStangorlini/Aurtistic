@@ -33,7 +33,7 @@ export function getEngineFallbackCopy(
       : {
           title: 'Falha isolada no motor de Vídeo (ErrorBoundary)',
           subtitle:
-            'O Studio permanece ativo. Use a recuperação cifrada local ou reinicie apenas o motor de vídeo.',
+            'O Designer permanece ativo. Use a recuperação cifrada local ou reinicie apenas o motor de vídeo.',
           resetLabel: 'Reiniciar motor de vídeo',
         };
   }
@@ -46,7 +46,7 @@ export function getEngineFallbackCopy(
         }
       : {
           title: 'Falha isolada no motor Canvas 2D',
-          subtitle: 'O restante do Studio segue operacional.',
+          subtitle: 'O restante do Designer segue operacional.',
           resetLabel: 'Reiniciar Canvas',
         };
   }
@@ -59,7 +59,7 @@ export function getEngineFallbackCopy(
         }
       : {
           title: 'Falha isolada no motor LaTeX / Proposta',
-          subtitle: 'O restante do Studio segue operacional.',
+          subtitle: 'O restante do Designer segue operacional.',
           resetLabel: 'Reiniciar editor LaTeX',
         };
   }
@@ -72,7 +72,7 @@ export function getEngineFallbackCopy(
         }
       : {
           title: 'Falha isolada no editor Word / Markdown',
-          subtitle: 'O restante do Studio segue operacional.',
+          subtitle: 'O restante do Designer segue operacional.',
           resetLabel: 'Reiniciar editor Word',
         };
   }
@@ -137,7 +137,7 @@ export class StudioEngineErrorBoundary extends React.Component<
   static getDerivedStateFromError(error: Error): Partial<StudioEngineErrorBoundaryState> {
     return {
       hasError: true,
-      errorMessage: error?.message || 'Erro inesperado no motor do Studio.',
+      errorMessage: error?.message || 'Erro inesperado no motor do Designer.',
       checkingRecovery: true,
       recoveredSnapshot: null,
     };

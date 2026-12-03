@@ -336,7 +336,8 @@ export default async function LabDivPage({ searchParams }: LabDivPageProps) {
       ? '/perfil.jpeg'
       : null);
 
-  const isPersonalStudioRequest = params?.view === 'studio' && params?.scope === 'personal';
+  const isPersonalStudioRequest =
+    (params?.view === 'studio' || params?.view === 'designer') && params?.scope === 'personal';
 
   // Studio Pessoal disponível para todos, inclusive usuários com 0 organizações (sem carregar dados de org)
   if (isPersonalStudioRequest && !myMember && !isConfirmedAdmin && !isOrgInHub) {
@@ -500,7 +501,7 @@ export default async function LabDivPage({ searchParams }: LabDivPageProps) {
       userEvents={userEventsData || []}
       isDbMigrationPending={isDbMigrationPending}
       userOrganizations={finalUserOrganizations}
-      initialView={params?.view === 'studio' ? 'studio' : 'organizacoes'}
+      initialView={params?.view === 'studio' || params?.view === 'designer' ? 'studio' : 'organizacoes'}
       userAvatarUrl={userAvatarUrl}
     />
   );

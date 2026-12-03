@@ -1,3 +1,4 @@
+-- Este programa é um software livre (Licença AGPLv3)
 -- Migration 26: Visibilidade de Projetos por Subequipe (org | subteam | admin_only)
 
 -- 1. Coluna visibility, constraint e índice em public.studio_projects

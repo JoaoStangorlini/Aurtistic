@@ -621,7 +621,7 @@ export function StudioProjectIdeaPanel({
       displayOrder: 100 + (doc.customDimensions?.length || 0),
     };
 
-    if (suggestDimToOrg) {
+    if (suggestDimToOrg && project.organization_id) {
       setCustomDimSaving(true);
       setCustomDimNotice(null);
       const res = await adapter.methodology.suggestDimension({
@@ -854,6 +854,11 @@ export function StudioProjectIdeaPanel({
       ? `Objetivo: ${materialObjectiveTitle}. `
       : '';
     const fullDescription = `${contextPrefix}${materialDescription.trim()}`.trim();
+
+    if (!project.organization_id) {
+      setMaterialNotice('Solicitações de material exigem um projeto vinculado a uma organização.');
+      return;
+    }
 
     const res = await adapter.methodology.createMaterialRequest({
       organizationId: project.organization_id,
@@ -2461,7 +2466,7 @@ export function StudioProjectIdeaPanel({
         }}
         scope="org"
         orgSlug={orgSlug}
-        organizationId={project.organization_id}
+        organizationId={project.organization_id ?? undefined}
         orgDisplayName={orgDisplayName}
       />
     </div>

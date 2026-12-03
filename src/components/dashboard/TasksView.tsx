@@ -3,6 +3,7 @@
 
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { Task, TaskColumn, AgendaEvent, UserFileIndexRow } from '@/types';
+import type { StudioProjectType } from '@/types/studio-projects';
 import { useAurtisticMedia } from '@/components/media/AurtisticMediaContext';
 import { formatStorageBytes } from '@/lib/edge-urls';
 import { OrganizationManagementView } from '@/components/organizacoes/OrganizationManagementView';
@@ -16,6 +17,9 @@ import {
 } from '@/app/(dashboard)/organizacoes/actions';
 
 import { Badge, getBadgeColorClass } from './Badge';
+import { TagPicker } from '@/components/shared/TagPicker';
+import { listEntityTagsBatchAction } from '@/app/(dashboard)/tags-actions';
+import type { WorkspaceTag } from '@/lib/workspace-tags';
 import { TaskFormModal } from './TaskFormModal';
 import { EventFormModal } from './EventFormModal';
 import { ImportICSModal } from './ImportICSModal';
@@ -24,7 +28,16 @@ import { OptionsEditorModal } from './OptionsEditorModal';
 import TaskCalendar from './TaskCalendar';
 import { useSearchParams, usePathname } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
-import { updateTaskOrders, saveTaskColumn, updateEvent, createEvent } from '@/app/(dashboard)/actions';
+import {
+  updateTaskOrders,
+  saveTaskColumn,
+  updateEvent,
+  createEvent,
+  listAssignableProjectsAction,
+  moveTaskToProjectAction,
+  createProjectFromTaskAction,
+  type AssignableStudioProject,
+} from '@/app/(dashboard)/actions';
 import { saveTask, deleteMultipleTasks, updateMultipleTasks, toggleSubtaskCompletion } from '@/lib/offlineActions';
 import { TaskDelegationBadges } from './TaskDelegationBadges';
 import { Preferences } from '@capacitor/preferences';
@@ -157,6 +170,39 @@ export function TasksView({
   const globalQuery = searchParams.get('q') || '';
 
   const [columns, setColumns] = useState<TaskColumn[]>(initialColumns);
+  const [taskTagsMap, setTaskTagsMap] = useState<Record<string, WorkspaceTag[]>>({});
+
+  useEffect(() => {
+    const byOrg = new Map<string, string[]>();
+    for (const t of rawInitialTasks || []) {
+      if (!t?.id) continue;
+      const key = t.organization_id || '__personal__';
+      const arr = byOrg.get(key) || [];
+      arr.push(t.id);
+      byOrg.set(key, arr);
+    }
+    if (byOrg.size === 0) return;
+    let cancelled = false;
+    void Promise.all(
+      Array.from(byOrg.entries()).map(([scopeKey, entityIds]) =>
+        listEntityTagsBatchAction({
+          entityType: 'task',
+          entityIds,
+          organizationId: scopeKey === '__personal__' ? null : scopeKey,
+        })
+      )
+    ).then((responses) => {
+      if (cancelled) return;
+      const merged: Record<string, WorkspaceTag[]> = {};
+      for (const r of responses) {
+        if (r.ok) Object.assign(merged, r.tagsByEntity);
+      }
+      setTaskTagsMap(merged);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [rawInitialTasks]);
 
   const getColColor = (key: string, val: string | null | undefined) => {
     const col = columns.find(c => c.key === key);
@@ -622,10 +668,31 @@ export function TasksView({
     left: number;
     value: string | null;
   } | null>(null);
+  const quickEditRef = useRef<HTMLDivElement>(null);
+
+  const [inlineSubtaskParentId, setInlineSubtaskParentId] = useState<string | null>(null);
+  const [inlineSubtaskTitle, setInlineSubtaskTitle] = useState('');
+  const inlineSubtaskInputRef = useRef<HTMLInputElement>(null);
+
+  const [projectModalTask, setProjectModalTask] = useState<Task | null>(null);
+  const [assignableProjects, setAssignableProjects] = useState<AssignableStudioProject[]>([]);
+  const [loadingProjects, setLoadingProjects] = useState(false);
+  const [selectedProjectId, setSelectedProjectId] = useState<string>('');
+  const [newProjectTitle, setNewProjectTitle] = useState('');
+  const [newProjectType, setNewProjectType] = useState<StudioProjectType>('post');
+  const [projectSaving, setProjectSaving] = useState(false);
+  const [projectActionError, setProjectActionError] = useState<string | null>(null);
 
   useEffect(() => {
     const handleClickOutside = () => { setQuickEdit(null); setActiveTooltip(null); };
-    const handleScroll = () => { setQuickEdit(null); setActiveTooltip(null); };
+    const handleScroll = (e: Event) => {
+      const target = e.target as Node | null;
+      if (target && quickEditRef.current && quickEditRef.current.contains(target)) {
+        return;
+      }
+      setQuickEdit(null);
+      setActiveTooltip(null);
+    };
     if (quickEdit || activeTooltip) {
       window.addEventListener('click', handleClickOutside);
       window.addEventListener('scroll', handleScroll, { passive: true, capture: true });
@@ -641,26 +708,161 @@ export function TasksView({
     if (advancedSettings?.enable_badge_quick_edit === false) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const spaceBelow = window.innerHeight - rect.bottom;
-    const spaceNeeded = 250;
+    const spaceAbove = rect.top;
+    const spaceNeeded = 260;
+    const menuWidth = 200;
+    const maxLeft = Math.max(8, window.innerWidth - menuWidth - 8);
+    const clampedLeft = Math.min(Math.max(8, rect.left), maxLeft);
 
-    if (spaceBelow < spaceNeeded) {
+    if (spaceBelow < spaceNeeded && spaceAbove > spaceBelow) {
       setQuickEdit({
         taskId: task.id,
         field,
         top: 'auto',
-        bottom: window.innerHeight - rect.top + 4,
-        left: rect.left,
+        bottom: Math.max(8, window.innerHeight - rect.top + 4),
+        left: clampedLeft,
         value: task[field] || ''
       });
     } else {
       setQuickEdit({
         taskId: task.id,
         field,
-        top: rect.bottom + 4,
+        top: Math.min(rect.bottom + 4, Math.max(8, window.innerHeight - 120)),
         bottom: 'auto',
-        left: rect.left,
+        left: clampedLeft,
         value: task[field] || ''
       });
+    }
+  };
+
+  const openInlineSubtaskInput = (parentId: string) => {
+    setCollapsedTasks(prev => {
+      const next = new Set(prev);
+      next.delete(parentId);
+      return next;
+    });
+    setInlineSubtaskParentId(parentId);
+    setInlineSubtaskTitle('');
+    setTimeout(() => inlineSubtaskInputRef.current?.focus(), 20);
+  };
+
+  const handleCreateInlineSubtask = async (parentTask: Task) => {
+    const cleanTitle = inlineSubtaskTitle.trim();
+    if (!cleanTitle) return;
+
+    const existingChildren = localTasks.filter(t => t.parent_id === parentTask.id);
+    const maxOrder = existingChildren.reduce((max, t) => Math.max(max, t.ordem_manual || 0), 0);
+
+    const newSubtask: Task = {
+      id: crypto.randomUUID(),
+      created_at: new Date().toISOString(),
+      nome: cleanTitle,
+      status: 'rascunho',
+      prioridade: parentTask.prioridade || 'Baixa',
+      categoria: parentTask.categoria || 'Programar',
+      responsavel: parentTask.responsavel || null,
+      inicio: null,
+      prazo: parentTask.prazo || null,
+      descricao: null,
+      frequencia: null,
+      dimensao: parentTask.dimensao || null,
+      concluida_em: null,
+      user_id: userId || parentTask.user_id,
+      ordem_manual: maxOrder + 1,
+      is_favorite: false,
+      parent_id: parentTask.id,
+      project_id: parentTask.project_id ?? null,
+      organization_id: parentTask.organization_id ?? null,
+      is_personal: parentTask.is_personal ?? undefined,
+    };
+
+    setLocalTasks(prev => [...prev, newSubtask]);
+    setInlineSubtaskTitle('');
+    setTimeout(() => inlineSubtaskInputRef.current?.focus(), 10);
+
+    try {
+      await saveTask(newSubtask);
+    } catch (err) {
+      console.error('Erro ao criar subtarefa rápida:', err);
+    }
+  };
+
+  const openProjectModal = async (task: Task) => {
+    setProjectModalTask(task);
+    setSelectedProjectId(task.project_id || '');
+    setNewProjectTitle(task.nome);
+    setNewProjectType('post');
+    setProjectActionError(null);
+    setLoadingProjects(true);
+    try {
+      const targetOrgId = task.organization_id || (activeScope === 'organization' ? activeOrgId : null);
+      const res = await listAssignableProjectsAction(targetOrgId);
+      if (res.ok) {
+        setAssignableProjects(res.projects);
+      } else {
+        setProjectActionError(res.error || 'Erro ao carregar projetos.');
+      }
+    } catch (err: any) {
+      setProjectActionError(err?.message || 'Erro ao carregar projetos.');
+    } finally {
+      setLoadingProjects(false);
+    }
+  };
+
+  const handleAssignExistingProject = async () => {
+    if (!projectModalTask) return;
+    setProjectSaving(true);
+    setProjectActionError(null);
+    try {
+      const targetProjId = selectedProjectId.trim() || null;
+      const res = await moveTaskToProjectAction(projectModalTask.id, targetProjId);
+      if (!res.ok) {
+        setProjectActionError(res.error || 'Falha ao vincular projeto.');
+        return;
+      }
+      setLocalTasks(prev => prev.map(t => {
+        if (t.id !== projectModalTask.id && t.parent_id !== projectModalTask.id) return t;
+        return {
+          ...t,
+          project_id: targetProjId,
+          ...(res.dimensaoUpdated ? { dimensao: res.dimensaoUpdated } : {}),
+        };
+      }));
+      setProjectModalTask(null);
+    } catch (err: any) {
+      setProjectActionError(err?.message || 'Falha ao vincular projeto.');
+    } finally {
+      setProjectSaving(false);
+    }
+  };
+
+  const handleCreateProjectFromTask = async () => {
+    if (!projectModalTask) return;
+    setProjectSaving(true);
+    setProjectActionError(null);
+    try {
+      const targetOrgId = projectModalTask.organization_id || (activeScope === 'organization' ? activeOrgId : null);
+      const res = await createProjectFromTaskAction({
+        taskId: projectModalTask.id,
+        title: newProjectTitle.trim() || projectModalTask.nome,
+        projectType: newProjectType,
+        organizationId: targetOrgId,
+      });
+      if (!res.ok || !res.project) {
+        setProjectActionError(res.error || 'Falha ao criar projeto.');
+        return;
+      }
+      setAssignableProjects(prev => [res.project!, ...prev]);
+      setLocalTasks(prev => prev.map(t =>
+        (t.id === projectModalTask.id || t.parent_id === projectModalTask.id)
+          ? { ...t, project_id: res.project!.id }
+          : t
+      ));
+      setProjectModalTask(null);
+    } catch (err: any) {
+      setProjectActionError(err?.message || 'Falha ao criar projeto.');
+    } finally {
+      setProjectSaving(false);
     }
   };
 
@@ -1214,9 +1416,9 @@ export function TasksView({
 
   const uniqueStatuses = useMemo(() => {
     const statusCol = columns.find(c => c.key === 'status');
-    const predefined = statusCol ? statusCol.options.map(o => o.value) : ['não iniciada', 'em progresso', 'falta testar', 'completa', 'descartada'];
+    const predefined = statusCol ? statusCol.options.map(o => o.value) : ['rascunho', 'não iniciada', 'em progresso', 'falta testar', 'completa', 'descartada'];
     const fromTasks = localTasks.map(t => t.status).filter(Boolean) as string[];
-    return Array.from(new Set([...predefined, ...fromTasks]));
+    return Array.from(new Set([...predefined, 'rascunho', ...fromTasks]));
   }, [localTasks, columns]);
 
   const uniqueCategories = useMemo(() => {
@@ -2644,12 +2846,22 @@ export function TasksView({
                   Nenhuma tarefa encontrada.
                 </div>
               ) : (
-                processedTasks.map((task) => {
+                processedTasks.map((task, idx) => {
                   const displayResp = resolveResponsavelLabel(task);
                   const hasChildren = !task.parent_id && localTasks.some((t) => t.parent_id === task.id);
+                  const nextTask = processedTasks[idx + 1];
+                  const isLastChildOfParent = Boolean(
+                    task.parent_id && (!nextTask || nextTask.parent_id !== task.parent_id)
+                  );
+                  const parentForInline = task.parent_id
+                    ? localTasks.find((t) => t.id === task.parent_id)
+                    : task;
+                  const showInlineBelow =
+                    (isLastChildOfParent && task.parent_id) ||
+                    (!task.parent_id && !hasChildren && inlineSubtaskParentId === task.id);
                   return (
+                    <React.Fragment key={task.id}>
                     <div
-                      key={task.id}
                       draggable={sortBy === 'manual' ? true : undefined}
                       onDragStart={sortBy === 'manual' ? (e) => handleDragStart(e, task.id) : undefined}
                       onDragOver={sortBy === 'manual' ? (e) => handleDragOver(e, task.id) : undefined}
@@ -2733,6 +2945,15 @@ export function TasksView({
                               <Badge type="categoria" value={task.categoria} customColor={getColColor('categoria', task.categoria)} />
                             </div>
                           )}
+                          <TagPicker
+                            entityType="task"
+                            entityId={task.id}
+                            entityLabel={task.nome}
+                            organizationId={task.organization_id || null}
+                            initialTags={taskTagsMap[task.id] || []}
+                            compact
+                            onTagsChange={(next) => setTaskTagsMap((prev) => ({ ...prev, [task.id]: next }))}
+                          />
                         </div>
 
                         <div className="flex items-center gap-2 shrink-0">
@@ -2773,6 +2994,34 @@ export function TasksView({
                               star
                             </span>
                           </button>
+                          {!task.parent_id && enableSubtasks && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openInlineSubtaskInput(task.id);
+                              }}
+                              className="text-fg-muted hover:text-[#FFCC00] p-1 rounded-lg hover:bg-surface-hover transition-colors cursor-pointer"
+                              title="Adicionar subtarefa rápida (rascunho)"
+                            >
+                              <span className="material-symbols-outlined text-[17px]">playlist_add</span>
+                            </button>
+                          )}
+                          {!task.parent_id && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openProjectModal(task);
+                              }}
+                              className={`p-1 rounded-lg hover:bg-surface-hover transition-colors cursor-pointer ${
+                                task.project_id ? 'text-accent-primary' : 'text-fg-muted hover:text-accent-primary'
+                              }`}
+                              title={task.project_id ? 'Projeto vinculado (gerenciar)' : 'Vincular ou criar projeto'}
+                            >
+                              <span className="material-symbols-outlined text-[17px]">folder_special</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={(e) => {
@@ -2842,6 +3091,62 @@ export function TasksView({
                         )}
                       </div>
                     </div>
+                    {showInlineBelow && enableSubtasks && parentForInline && (
+                      <div className="ml-6 border-l-4 border-l-[#FFCC00] pl-3 py-1.5">
+                        {inlineSubtaskParentId === parentForInline.id ? (
+                          <div className="flex items-center gap-2 bg-app/70 border border-[#FFCC00]/40 rounded-lg px-3 py-1.5">
+                            <span className="material-symbols-outlined text-[16px] text-[#FFCC00]">subdirectory_arrow_right</span>
+                            <input
+                              ref={inlineSubtaskInputRef}
+                              type="text"
+                              autoFocus
+                              value={inlineSubtaskTitle}
+                              onChange={(e) => setInlineSubtaskTitle(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleCreateInlineSubtask(parentForInline);
+                                } else if (e.key === 'Escape') {
+                                  e.preventDefault();
+                                  setInlineSubtaskParentId(null);
+                                  setInlineSubtaskTitle('');
+                                }
+                              }}
+                              placeholder="Nova subtarefa (rascunho)... Enter salva e empilha, Esc cancela"
+                              className="flex-1 bg-transparent text-xs text-fg placeholder:text-fg-muted focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleCreateInlineSubtask(parentForInline)}
+                              className="text-[11px] font-bold text-[#FFCC00] hover:underline px-1.5 cursor-pointer"
+                            >
+                              Salvar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setInlineSubtaskParentId(null);
+                                setInlineSubtaskTitle('');
+                              }}
+                              className="text-[11px] text-fg-muted hover:text-fg px-1 cursor-pointer"
+                            >
+                              Esc
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openInlineSubtaskInput(parentForInline.id)}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-fg-muted hover:text-[#FFCC00] px-2 py-1 rounded-md hover:bg-surface-hover transition-colors cursor-pointer"
+                            title="Adicionar subtarefa rápida (rascunho)"
+                          >
+                            <span className="material-symbols-outlined text-[16px]">add</span>
+                            <span>Adicionar subtarefa</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    </React.Fragment>
                   );
                 })
               )}
@@ -3144,9 +3449,21 @@ export function TasksView({
 
           {/* Mobile View (Cards) */}
           <div ref={mobileContainerRef} style={{ overflowAnchor: 'none' }} className="md:hidden space-y-4 pb-20 mt-4">
-            {processedTasks.map(task => (
+            {processedTasks.map((task, idx) => {
+              const hasChildren = !task.parent_id && localTasks.some((t) => t.parent_id === task.id);
+              const nextTask = processedTasks[idx + 1];
+              const isLastChildOfParent = Boolean(
+                task.parent_id && (!nextTask || nextTask.parent_id !== task.parent_id)
+              );
+              const parentForInline = task.parent_id
+                ? localTasks.find((t) => t.id === task.parent_id)
+                : task;
+              const showInlineBelow =
+                (isLastChildOfParent && task.parent_id) ||
+                (!task.parent_id && !hasChildren && inlineSubtaskParentId === task.id);
+              return (
+              <React.Fragment key={task.id}>
               <div
-                key={task.id}
                 draggable={sortBy === 'manual' ? true : undefined}
                 onDragStart={sortBy === 'manual' ? (e) => handleDragStart(e, task.id) : undefined}
                 onDragOver={sortBy === 'manual' ? (e) => handleDragOver(e, task.id) : undefined}
@@ -3178,6 +3495,19 @@ export function TasksView({
                       {selectedTasks.has(task.id) && <span className="material-symbols-outlined text-[13px] font-bold">check</span>}
                     </span>
                   </label>
+                  {!task.parent_id && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openProjectModal(task);
+                      }}
+                      className={task.project_id ? 'text-accent-primary' : 'text-fg-muted hover:text-accent-primary'}
+                      title={task.project_id ? 'Projeto vinculado' : 'Vincular ou criar projeto'}
+                    >
+                      <span className="material-symbols-outlined text-[18px]">folder_special</span>
+                    </button>
+                  )}
                   <button
                     onClick={() => handleEdit(task)}
                     className="text-fg-muted hover:text-accent-primary"
@@ -3283,7 +3613,52 @@ export function TasksView({
                   </div>
                 )}
               </div>
-            ))}
+              {showInlineBelow && enableSubtasks && parentForInline && (
+                <div className="ml-4 border-l-2 border-l-accent-secondary pl-3 py-1">
+                  {inlineSubtaskParentId === parentForInline.id ? (
+                    <div className="flex items-center gap-2 bg-surface border border-accent-secondary/40 rounded-lg px-2.5 py-1.5">
+                      <input
+                        ref={inlineSubtaskInputRef}
+                        type="text"
+                        autoFocus
+                        value={inlineSubtaskTitle}
+                        onChange={(e) => setInlineSubtaskTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleCreateInlineSubtask(parentForInline);
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault();
+                            setInlineSubtaskParentId(null);
+                            setInlineSubtaskTitle('');
+                          }
+                        }}
+                        placeholder="Nova subtarefa (rascunho)..."
+                        className="flex-1 bg-transparent text-xs text-fg placeholder:text-fg-muted focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleCreateInlineSubtask(parentForInline)}
+                        className="text-[11px] font-bold text-accent-secondary px-1.5"
+                      >
+                        Salvar
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => openInlineSubtaskInput(parentForInline.id)}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-fg-muted hover:text-accent-secondary px-2 py-1 rounded-md"
+                    >
+                      <span className="material-symbols-outlined text-[16px]">add</span>
+                      <span>Adicionar subtarefa</span>
+                    </button>
+                  )}
+                </div>
+              )}
+              </React.Fragment>
+              );
+            })}
             {localTasks.length === 0 && (
               <div className="p-4 bg-surface rounded-lg border border-border-subtle shadow-sm relative animate-pulse-slow">
                 <div className="flex items-start gap-3">
@@ -3508,16 +3883,20 @@ export function TasksView({
       {/* Quick Edit Dropdown */}
       {quickEdit && (
         <div
-          className="fixed z-[100] bg-surface border border-border-subtle rounded-md shadow-[0_8px_32px_rgba(0,0,0,0.8)] overflow-hidden min-w-[140px]"
+          ref={quickEditRef}
+          className="fixed z-[100] bg-surface border border-border-subtle rounded-md shadow-[0_8px_32px_rgba(0,0,0,0.8)] overflow-hidden min-w-[160px] max-w-[240px]"
           style={{ top: quickEdit.top, bottom: quickEdit.bottom, left: quickEdit.left }}
           onClick={(e) => e.stopPropagation()}
+          onWheel={(e) => e.stopPropagation()}
+          onTouchMove={(e) => e.stopPropagation()}
         >
-          <div className="max-h-[250px] overflow-y-auto flex flex-col py-1">
+          <div className="max-h-[250px] overflow-y-auto overscroll-contain flex flex-col py-1">
             {(() => {
               const col = columns.find(c => c.key === quickEdit.field);
               let opts = (col?.options || []).map((o: any) => o.value || o);
 
-              // Se for categoria ou dimensão, mescla com os valores únicos existentes nas tarefas para não perder nada
+              // Se for categoria, dimensão ou status, mescla com os valores únicos existentes para não perder nada
+              if (quickEdit.field === 'status') opts = Array.from(new Set(['rascunho', ...opts, ...uniqueStatuses]));
               if (quickEdit.field === 'categoria') opts = Array.from(new Set([...opts, ...uniqueCategories]));
               if (quickEdit.field === 'dimensao') opts = Array.from(new Set([...opts, ...uniqueDimensions.filter(d => d !== 'favoritas')]));
 
@@ -3536,6 +3915,121 @@ export function TasksView({
                 );
               });
             })()}
+          </div>
+        </div>
+      )}
+
+      {/* Modal Mover Tarefa para Projeto / Criar Projeto */}
+      {projectModalTask && (
+        <div
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[110] flex items-center justify-center p-4"
+          onClick={() => !projectSaving && setProjectModalTask(null)}
+        >
+          <div
+            className="bg-surface border border-border-subtle rounded-xl shadow-2xl w-full max-w-md overflow-hidden flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 border-b border-border-subtle flex items-center justify-between bg-app">
+              <div className="min-w-0">
+                <h2 className="text-base font-bold text-fg flex items-center gap-2">
+                  <span className="material-symbols-outlined text-accent-primary text-[20px]">folder_special</span>
+                  Projeto da Tarefa
+                </h2>
+                <p className="text-xs text-fg-muted truncate mt-0.5">{projectModalTask.nome}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => !projectSaving && setProjectModalTask(null)}
+                className="text-fg-muted hover:text-fg p-1 rounded-full hover:bg-surface-hover cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[20px]">close</span>
+              </button>
+            </div>
+
+            <div className="p-4 space-y-4">
+              {projectActionError && (
+                <div className="text-xs text-[#db4437] bg-[#db4437]/10 border border-[#db4437]/30 rounded-lg px-3 py-2">
+                  {projectActionError}
+                </div>
+              )}
+
+              {/* Vincular a Projeto Existente */}
+              <div className="space-y-2">
+                <label className="text-xs font-bold text-fg-secondary uppercase tracking-wider block">
+                  Mover para projeto existente
+                </label>
+                {loadingProjects ? (
+                  <p className="text-xs text-fg-muted">Carregando projetos...</p>
+                ) : (
+                  <div className="flex gap-2">
+                    <select
+                      value={selectedProjectId}
+                      onChange={(e) => setSelectedProjectId(e.target.value)}
+                      className="flex-1 bg-app border border-border-subtle rounded-lg px-3 py-2 text-xs text-fg focus:outline-none focus:border-accent-primary"
+                    >
+                      <option value="">Sem projeto (desvincular)</option>
+                      {assignableProjects.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.title}{p.dimensao ? ` · ${p.dimensao}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={projectSaving}
+                      onClick={handleAssignExistingProject}
+                      className="px-3 py-2 rounded-lg bg-accent-primary text-on-accent-primary text-xs font-bold hover:bg-accent-primary-hover disabled:opacity-50 cursor-pointer shrink-0"
+                    >
+                      {projectSaving ? 'Salvando...' : 'Aplicar'}
+                    </button>
+                  </div>
+                )}
+                <p className="text-[11px] text-fg-muted">
+                  Se o projeto destino tiver dimensão preenchida, a tarefa e suas filhas herdarão essa dimensão.
+                </p>
+              </div>
+
+              <div className="border-t border-border-subtle pt-4 space-y-2.5">
+                <label className="text-xs font-bold text-fg-secondary uppercase tracking-wider block">
+                  Ou criar novo projeto a partir desta tarefa
+                </label>
+                <input
+                  type="text"
+                  value={newProjectTitle}
+                  onChange={(e) => setNewProjectTitle(e.target.value)}
+                  placeholder="Título do novo projeto"
+                  className="w-full bg-app border border-border-subtle rounded-lg px-3 py-2 text-xs text-fg focus:outline-none focus:border-accent-primary"
+                />
+                <div className="flex items-center gap-2">
+                  <select
+                    value={newProjectType}
+                    onChange={(e) => setNewProjectType(e.target.value as StudioProjectType)}
+                    className="flex-1 bg-app border border-border-subtle rounded-lg px-3 py-2 text-xs text-fg focus:outline-none focus:border-accent-primary"
+                  >
+                    <option value="post">Post / Arte</option>
+                    <option value="insta_carrossel">Carrossel</option>
+                    <option value="roteiro">Roteiro</option>
+                    <option value="video">Vídeo</option>
+                    <option value="campanha">Campanha</option>
+                    <option value="proposta">Proposta</option>
+                    <option value="texto">Texto</option>
+                  </select>
+                  <button
+                    type="button"
+                    disabled={projectSaving || !newProjectTitle.trim()}
+                    onClick={handleCreateProjectFromTask}
+                    className="px-3 py-2 rounded-lg bg-[#FFCC00] text-black text-xs font-bold hover:opacity-90 disabled:opacity-50 cursor-pointer shrink-0"
+                  >
+                    {projectSaving ? 'Criando...' : 'Criar Projeto'}
+                  </button>
+                </div>
+                {projectModalTask.dimensao && (
+                  <p className="text-[11px] text-fg-muted">
+                    O novo projeto herdará a dimensão <strong className="text-fg">{projectModalTask.dimensao}</strong>.
+                  </p>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       )}

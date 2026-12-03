@@ -142,11 +142,12 @@ export function LabDivWorkspaceClient({
   const searchParams = useSearchParams();
   const queryView = searchParams?.get('view');
   const userSwitchedRef = React.useRef(false);
+  const isStudioQueryView = queryView === 'studio' || queryView === 'designer';
   const [activeMacroView, setActiveMacroView] = useState<'organizacoes' | 'studio'>(
-    queryView === 'studio' ? 'studio' : initialView
+    isStudioQueryView ? 'studio' : initialView
   );
   const [studioVisited, setStudioVisited] = useState(
-    queryView === 'studio' || initialView === 'studio'
+    isStudioQueryView || initialView === 'studio'
   );
   const [isPersonalStudio, setIsPersonalStudio] = useState(
     () => personalOnly || searchParams?.get('scope') === 'personal'
@@ -174,12 +175,12 @@ export function LabDivWorkspaceClient({
   // Sincronização reativa da aba Studio vs Equipe quando initialView ou query param ?view mudar
   useEffect(() => {
     if (userSwitchedRef.current) return;
-    const target = queryView === 'studio' ? 'studio' : (initialView || 'organizacoes');
+    const target = isStudioQueryView ? 'studio' : (initialView || 'organizacoes');
     setActiveMacroView(target);
     if (target === 'studio') {
       setStudioVisited(true);
     }
-  }, [initialView, queryView]);
+  }, [initialView, isStudioQueryView]);
   const [showInlineVault, setShowInlineVault] = useState(true);
   const [isPlaybooksOpen, setIsPlaybooksOpen] = useState(false);
   const [activeMeetingForLive, setActiveMeetingForLive] = useState<OrganizationMeeting | null>(null);
@@ -233,7 +234,7 @@ export function LabDivWorkspaceClient({
     },
     onPrev: () => {
       if (activeMacroView === 'studio') selectMacroView('organizacoes');
-      else router.push(`/servidor?org=${encodeURIComponent(currentOrg.id)}`);
+      else router.push(`/studio?org=${encodeURIComponent(currentOrg.id)}`);
     },
   });
   const [pendingQrDirection, setPendingQrDirection] = useState<'entrada' | 'saida' | null>(null);
@@ -371,10 +372,10 @@ export function LabDivWorkspaceClient({
         <div className="flex flex-col items-center gap-1.5 shrink-0">
           <div className="inline-flex items-center p-1 bg-surface rounded-2xl border border-border-subtle shadow-md gap-1">
             <Link
-              href={isPersonalStudioActive || personalOnly ? '/servidor' : `/servidor?org=${encodeURIComponent(currentOrg.id)}`}
+              href={isPersonalStudioActive || personalOnly ? '/studio' : `/studio?org=${encodeURIComponent(currentOrg.id)}`}
               prefetch={true}
               className="flex items-center gap-2 px-4 py-1.5 rounded-xl text-xs font-bold text-fg-secondary hover:text-fg transition-colors"
-              title={isPersonalStudioActive || personalOnly ? 'Abrir Cofre Pessoal' : `Abrir Cofre de Arquivos de ${currentOrg.name}`}
+              title={isPersonalStudioActive || personalOnly ? 'Abrir Studio / Cofre Pessoal' : `Abrir Studio / Cofre de Arquivos de ${currentOrg.name}`}
             >
               <span className="material-symbols-outlined text-[16px]">folder_special</span>
               <span>Cofre</span>
@@ -403,7 +404,7 @@ export function LabDivWorkspaceClient({
               }`}
             >
               <span className="material-symbols-outlined text-[16px]">palette</span>
-              <span>Studio</span>
+              <span>Designer</span>
             </button>
           </div>
         </div>

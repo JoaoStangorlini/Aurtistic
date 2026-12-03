@@ -1427,7 +1427,7 @@ export async function POST(
             : Promise.resolve({ data: null }),
           admin.from('studio_methodology_dimensions').select('*').or(`organization_id.is.null,organization_id.eq.${project.organization_id}`).eq('is_active', true).order('display_order', { ascending: true }),
           admin.from('studio_project_documents').select('*').eq('project_id', project.id),
-          computeCapabilitiesForProject(capsClient, project.organization_id, userId, project),
+          computeCapabilitiesForProject(capsClient, project.organization_id || '', userId, project),
         ]);
 
         const extraDimensionCatalog: StudioMethodologyDimensionDefinition[] = ((dimsRes.data || []) as StudioMethodologyDimensionRow[]).map((r) => ({

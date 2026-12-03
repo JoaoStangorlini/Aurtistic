@@ -1,6 +1,7 @@
 // Este programa é um software livre (Licença AGPLv3)
 import { type AspectRatioKey, type StudioCanvasFormatMeta, type StudioLayer, type StudioSlide } from './types';
 import { resolveCanvasDimensions } from '../lib/canvas-formats';
+import { stripColorSyntaxTags as stripColorSyntaxTagsCore } from '../lib/studio-session-keys';
 import type { useOrganizationBrand } from './OrganizationBrandProvider';
 
 export function computeInitialTextBoxHeight(
@@ -139,3 +140,30 @@ export function adaptSlideLayersForAspect(layers: StudioLayer[], newAspect: Aspe
     return { ...layer, x, y };
   });
 }
+
+/**
+ * Remove tags de sintaxe de cor (`[r:...]`, `[b:...]`, `[g:...]`, `[y:...]`) e
+ * marcadores markdown simples ao gerar títulos automáticos de rascunhos.
+ */
+export function stripColorSyntaxTags(text: string): string {
+  return stripColorSyntaxTagsCore(text);
+}
+
+/**
+ * Formata um timestamp (ISO ou HH:mm) de forma segura para exibição na barra do editor.
+ * Retorna `null` se vazio ou inválido — nunca produz `"Invalid Date"`.
+ */
+export function formatSavedTime(ts: string | number | Date | null | undefined): string | null {
+  if (ts === null || ts === undefined || ts === '') return null;
+  if (typeof ts === 'string') {
+    const trimmed = ts.trim();
+    if (!trimmed) return null;
+    if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(trimmed)) {
+      return trimmed.slice(0, 5);
+    }
+  }
+  const d = ts instanceof Date ? ts : new Date(ts);
+  if (!Number.isFinite(d.getTime())) return null;
+  return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+}
+

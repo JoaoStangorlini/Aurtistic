@@ -10,6 +10,7 @@ import { CustomSelect } from './CustomSelect';
 import { createClient } from '@/utils/supabase/client';
 import { useAurtisticMedia } from '@/components/media/AurtisticMediaContext';
 import { TaskFilePickerModal } from '@/components/tarefas/TaskFilePickerModal';
+import { TagPicker } from '@/components/shared/TagPicker';
 import { OrganizationMaterialSelector } from '@/components/organizacoes/OrganizationMaterialSelector';
 import { updateFileEcosystemLinksAction } from '@/app/(dashboard)/servidor/actions';
 import { formatStorageBytes } from '@/lib/edge-urls';
@@ -438,6 +439,7 @@ export function TaskFormModal({
   };
 
   const statusOptions = getColumnOptions('status', [
+    { label: 'Rascunho', value: 'rascunho' },
     { label: 'Não iniciada', value: 'não iniciada' },
     { label: 'Em progresso', value: 'em progresso' },
     { label: 'Falta testar', value: 'falta testar' },
@@ -1272,6 +1274,21 @@ export function TaskFormModal({
                     );
                   })()}
                 </div>
+
+                {/* Tags Unificadas */}
+                {task?.id && (
+                  <div>
+                    <label className="block text-xs text-fg-muted uppercase tracking-wider mb-1.5 font-bold">
+                      Tags
+                    </label>
+                    <TagPicker
+                      entityType="task"
+                      entityId={task.id}
+                      entityLabel={task.nome}
+                      organizationId={task.organization_id || null}
+                    />
+                  </div>
+                )}
 
                 {/* Descrição Detalhada */}
                 <div>

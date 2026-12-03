@@ -168,6 +168,39 @@ export interface StudioVaultRef {
   relativePath: string;
 }
 
+export type StudioMaskOperation = 'add' | 'subtract' | 'intersect';
+
+export type StudioMaskSourceKind =
+  | 'subject'
+  | 'background'
+  | 'brush'
+  | 'smart-brush'
+  | 'linear-gradient'
+  | 'radial-gradient';
+
+export interface StudioMaskItem {
+  id: string;
+  name: string;
+  kind: StudioMaskSourceKind;
+  operation: StudioMaskOperation;
+  visible: boolean;
+  inverted: boolean;
+  feather?: number; // 0..80
+  angle?: number; // 0..360 (linear-gradient)
+  position?: number; // 10..90 (linear/radial-gradient)
+  /** ID do asset de máscara raster (usado para cache IDB e referência leve) */
+  assetId?: string;
+  /** Caminho relativo no Cofre (nunca Base64 gigante no JSON persistido) */
+  vaultRelativePath?: string;
+  vaultRef?: StudioVaultRef;
+  /** URL hidratada em runtime (não persiste) */
+  resolvedUrl?: string;
+  /** Miniatura leve <= 48px para listagem na pilha */
+  thumbnailUrl?: string;
+  /** Fallback efêmero local quando edge estiver offline */
+  localMaskDataUrl?: string;
+}
+
 export interface StudioMaskPresetConfig {
   shape: 'none' | 'circle' | 'oval' | 'rounded' | 'hexagon' | 'star' | 'arch' | 'linear-fade' | 'radial-fade';
   feather: number; // 0..80
@@ -192,6 +225,7 @@ export interface StudioImageLayer extends StudioLayerBase {
   offsetX?: number;
   offsetY?: number;
   maskPreset?: StudioMaskPresetConfig;
+  masks?: StudioMaskItem[];
   vaultRelativePath?: string;
   vaultRef?: StudioVaultRef;
 }
@@ -236,6 +270,7 @@ export type StudioShapeType =
   | 'callout'
   | 'speech-bubble'
   | 'whiteboard-card'
+  | 'board'
   | 'arrow'
   | 'arrow-thin'
   | 'arrow-thick'
@@ -273,6 +308,8 @@ export interface StudioShapeLayer extends StudioLayerBase {
   borderRadius?: number;
   /** Cores de gradiente linear na borda (ex.: Lousa Branca tricolor Vermelho -> Azul -> Verde) */
   borderGradient?: string[];
+  /** Variante procedural do elemento Quadro ('blackboard' | 'whiteboard') */
+  boardVariant?: 'blackboard' | 'whiteboard';
   /** Brilho/sombra externa sutil (especialmente útil em cards Lousa Branca sobre fundo escuro) */
   shadowBlur?: number;
   shadowColor?: string;
@@ -391,7 +428,7 @@ export interface StudioDraft {
   id: string;
   dbId?: string;
   draftId?: string;
-  slotIndex: 1 | 2 | 3;
+  slotIndex: number;
   editorType?: StudioEditorType;
   storageKey?: string;
   scopeKey?: string;
@@ -407,6 +444,11 @@ export interface StudioDraft {
   slides: StudioSlide[];
   thumbnailDataUrl?: string;
   unreadFeedbackCount?: number;
+  deletedAt?: string | null;
+  deletedBy?: string | null;
+  authorUserId?: string;
+  authorName?: string;
+  authorAvatarUrl?: string | null;
 }
 
 export interface StudioVersionSummary {

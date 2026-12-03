@@ -12,7 +12,7 @@ export default async function LoginPage(props: {
   const next = typeof searchParams?.next === 'string' ? searchParams.next : '/';
 
   if (user) {
-    redirect(next || '/servidor');
+    redirect(next || '/studio');
   }
 
   return (

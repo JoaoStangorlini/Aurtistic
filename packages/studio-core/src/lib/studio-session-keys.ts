@@ -80,14 +80,25 @@ export function buildDefaultDraftTitle(
   return `Rascunho · ${label} (${dd}/${mm} ${hh}:${min})`;
 }
 
+export function stripColorSyntaxTags(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(/\[(?:r|b|g|y):color=[^\]]*\]/gi, '')
+    .replace(/\[color=[^\]]*\]/gi, '')
+    .replace(/\[\/color\]/gi, '')
+    .replace(/\[(?:r|b|g|y):([^\]]*)\]/gi, '$1')
+    .replace(/\[\/?(?:r|b|g|y)\]/gi, '')
+    .replace(/[*_`~#]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /**
  * Limpa tags de formatação inline (`[r:...]`, markdown, quebras de linha) para gerar
  * um auto-título inteligente a partir do texto do canvas.
  */
 export function cleanCanvasTextForTitle(rawText: string, maxLength = 48): string {
-  const cleaned = rawText
-    .replace(/\[r:[^\]]*\]/gi, '')
-    .replace(/\[\/r\]/gi, '')
+  const cleaned = stripColorSyntaxTags(rawText)
     .replace(/[*_~`#>]/g, '')
     .replace(/\$\$?[^$]*\$\$?/g, '')
     .replace(/\s+/g, ' ')
@@ -111,7 +122,10 @@ export function extractSmartTitleFromSlides(slides: StudioSlide[]): string {
   // Prioriza a camada de texto com maior fontSize (título principal)
   const sorted = [...textLayers].sort((a, b) => (b.fontSize || 0) - (a.fontSize || 0));
   for (const layer of sorted) {
-    const candidate = cleanCanvasTextForTitle(layer.text);
+    const candidate = cleanCanvasTextForTitle(stripColorSyntaxTags(layer.text))
+      .replace(/[*_`~#]+/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
     if (candidate && candidate.length >= 2) {
       return candidate;
     }

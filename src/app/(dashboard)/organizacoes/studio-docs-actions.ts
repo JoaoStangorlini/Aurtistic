@@ -17,6 +17,7 @@ import {
   type ProposalSyncEvaluation,
 } from '@/lib/studio/proposta-sync';
 import { buildDefaultLatexTemplate } from '@/lib/studio/latex-document';
+import { syncStudioBranchVaultMirror } from '@/lib/studio/studio-vault-mirror';
 import type {
   StudioDocumentBranch,
   StudioDocumentCommit,
@@ -259,6 +260,8 @@ export async function createDocumentBranchAction(input: {
         .update({ head_commit_id: firstCommit.id })
         .eq('id', newBranch.id);
     }
+
+    await syncStudioBranchVaultMirror(supabase, user.id, doc.project_id, finalName, 'upsert').catch(() => null);
 
     revalidatePath('/labdiv');
     return { ok: true, branch: newBranch as StudioDocumentBranch };
@@ -561,6 +564,8 @@ export async function mergeBranchIntoMainAction(input: {
       });
     }
 
+    await syncStudioBranchVaultMirror(supabase, user.id, proj.id, sourceBr.branch_name, 'merge').catch(() => null);
+
     revalidatePath('/labdiv');
     return { ok: true };
   } catch (err: unknown) {
@@ -578,6 +583,12 @@ export async function deleteDocumentBranchAction(
     } = await supabase.auth.getUser();
     if (!user) return { ok: false, error: 'Sessão expirada.' };
 
+    const { data: branchRow } = await supabase
+      .from('studio_document_branches')
+      .select('project_id, branch_name')
+      .eq('id', branchId)
+      .maybeSingle();
+
     const { error } = await supabase
       .from('studio_document_branches')
       .update({
@@ -588,6 +599,15 @@ export async function deleteDocumentBranchAction(
       .eq('id', branchId);
 
     if (error) return { ok: false, error: error.message };
+    if (branchRow?.project_id && branchRow?.branch_name) {
+      await syncStudioBranchVaultMirror(
+        supabase,
+        user.id,
+        branchRow.project_id,
+        branchRow.branch_name,
+        'trash'
+      ).catch(() => null);
+    }
     revalidatePath('/labdiv');
     return { ok: true };
   } catch (err: unknown) {
@@ -973,6 +993,14 @@ export async function ensureSimpleModeBranchAction(input: {
         .eq('id', newBranch.id);
     }
 
+    await syncStudioBranchVaultMirror(
+      supabase,
+      user.id,
+      doc.project_id,
+      selection.newBranchName,
+      'upsert'
+    ).catch(() => null);
+
     revalidatePath('/labdiv');
     return {
       ok: true,
@@ -1053,7 +1081,7 @@ export async function syncProposalDocumentAction(input: {
         .from('studio_project_documents')
         .select('*')
         .eq('project_id', project.id),
-      computeCapabilitiesForProject(supabase, project.organization_id, user.id, project),
+      computeCapabilitiesForProject(supabase, project.organization_id || '', user.id, project),
     ]);
 
     const extraDimensionCatalog: StudioMethodologyDimensionDefinition[] = (
@@ -1441,6 +1469,14 @@ export async function getOrCreatePersonalBranchAction(input: {
     if (error || !inserted) {
       return { ok: false, status: 400, error: error?.message || 'Erro ao criar branch pessoal.' };
     }
+
+    await syncStudioBranchVaultMirror(
+      supabase,
+      user.id,
+      mainBr.project_id,
+      String(inserted.name || branchName),
+      'upsert'
+    ).catch(() => null);
 
     revalidatePath('/organizacoes');
     return {

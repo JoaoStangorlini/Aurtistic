@@ -159,7 +159,7 @@ export function OrganizationManagementView({
           </button>
 
           <Link
-            href="/servidor"
+            href="/studio"
             onClick={(e) => {
               if (onOpenVault) {
                 e.preventDefault();

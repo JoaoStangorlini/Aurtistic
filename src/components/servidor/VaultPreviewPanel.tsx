@@ -6,6 +6,8 @@ import type { EdgeVaultEntry, Task, UserFileIndexRow } from '@/types';
 import { buildTenantStreamUrl, buildTenantThumbUrl } from '@/lib/edge-urls';
 import { readTenantNoteDirect } from '@/lib/edge-client';
 import { updateFileEcosystemLinksAction } from '@/app/(dashboard)/servidor/actions';
+import { TagPicker } from '@/components/shared/TagPicker';
+import { buildVaultEntityId } from '@/lib/workspace-tags';
 
 export interface VaultPreviewPanelProps {
   entry: EdgeVaultEntry | null;
@@ -18,6 +20,7 @@ export interface VaultPreviewPanelProps {
   onOpenNoteEditor?: (relativePath: string) => void;
   onOpenEcosystemMenu?: (entry: EdgeVaultEntry) => void;
   onEcosystemUpdated?: () => void;
+  organizationId?: string | null;
   panelWidth?: number;
   isDetached?: boolean;
   onToggleDetach?: () => void;
@@ -34,6 +37,7 @@ export function VaultPreviewPanel({
   onOpenNoteEditor,
   onOpenEcosystemMenu,
   onEcosystemUpdated,
+  organizationId = null,
   panelWidth = 360,
   isDetached = false,
   onToggleDetach,
@@ -573,6 +577,21 @@ export function VaultPreviewPanel({
                 <span>Download</span>
               </a>
             </div>
+          </div>
+
+          {/* Tags Unificadas */}
+          <div className="space-y-2 pt-2 border-t border-border-subtle">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-fg-muted block">
+              Tags
+            </span>
+            <TagPicker
+              entityType="vault_entry"
+              entityId={buildVaultEntityId(organizationId, entry.relativePath)}
+              entityLabel={entry.name}
+              entityPath={entry.relativePath}
+              organizationId={organizationId}
+              compact
+            />
           </div>
 
           {/* Dados EXIF e Técnicos (Fotografia / Arquivo) */}

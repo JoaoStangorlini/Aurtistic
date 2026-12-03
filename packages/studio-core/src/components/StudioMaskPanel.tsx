@@ -1,16 +1,28 @@
 // Este programa é um software livre (Licença AGPLv3)
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useStudio } from './StudioContext';
+import { useOptionalStudioHostAdapter } from '../host-adapter';
 import { StudioLiveSlider } from './StudioLiveSlider';
 import { StudioHelpTooltip } from './StudioHelpTooltip';
-import type { StudioImageLayer, StudioMaskPresetConfig } from './types';
+import type {
+  StudioImageLayer,
+  StudioMaskItem,
+  StudioMaskOperation,
+  StudioMaskPresetConfig,
+  StudioMaskSourceKind,
+} from './types';
 import {
   extractBoardOrNotebookWriting2D,
   loadImageElement,
   removeSolidBackground2D,
 } from '../lib/background-removal';
+import {
+  createMaskThumbnail,
+  persistMaskBlobToVault,
+  runSmartSegmentation,
+} from '../lib/smart-segmentation';
 
 type MaskSubTab = 'shapes' | 'gradient' | 'brush' | 'removeBg';
 
@@ -37,10 +49,12 @@ export function StudioMaskPanel() {
     selectedLayer,
     updateLayer,
     setMaskModalLayerId,
+    setMaskModalMaskId,
     duplicateLayerWithMaskOnTop,
     commitHistorySnapshot,
     slides,
   } = useStudio();
+  const adapter = useOptionalStudioHostAdapter();
 
   const [subTab, setSubTab] = useState<MaskSubTab>('shapes');
   const [focusedMaskSlider, setFocusedMaskSlider] = useState<string | null>(null);
@@ -52,6 +66,33 @@ export function StudioMaskPanel() {
   const [boardContrast, setBoardContrast] = useState(1.8);
   const [processing, setProcessing] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  // Pilha de Máscaras Estilo Lightroom
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const addMenuRef = useRef<HTMLDivElement | null>(null);
+  const [selectedMaskId, setSelectedMaskId] = useState<string | null>(null);
+  const [editingMaskNameId, setEditingMaskNameId] = useState<string | null>(null);
+  const [editingMaskNameVal, setEditingMaskNameVal] = useState('');
+  const [segProgress, setSegProgress] = useState<{ pct: number; stage: string } | null>(null);
+  const segAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (!addMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (addMenuRef.current && !addMenuRef.current.contains(e.target as Node)) {
+        setAddMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAddMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [addMenuOpen]);
 
   const selectedImage =
     selectedLayer?.type === 'image'
@@ -78,6 +119,118 @@ export function StudioMaskPanel() {
     updateLayer(selectedImage.id, {
       maskPreset: { ...preset, ...patch },
     });
+  };
+
+  const maskStack: StudioMaskItem[] = Array.isArray(selectedImage.masks) ? selectedImage.masks : [];
+  const activeMaskItem = maskStack.find((m) => m.id === selectedMaskId) || null;
+
+  const updateMaskStack = (nextMasks: StudioMaskItem[]) => {
+    updateLayer(selectedImage.id, { masks: nextMasks });
+  };
+
+  const updateMaskItem = (maskId: string, patch: Partial<StudioMaskItem>) => {
+    updateMaskStack(maskStack.map((m) => (m.id === maskId ? { ...m, ...patch } : m)));
+  };
+
+  const handleAddMaskSource = async (kind: StudioMaskSourceKind) => {
+    setAddMenuOpen(false);
+    const nextNum = maskStack.length + 1;
+    const newId = `m_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+
+    if (kind === 'brush' || kind === 'smart-brush') {
+      const item: StudioMaskItem = {
+        id: newId,
+        name: `Máscara ${nextNum}`,
+        kind,
+        operation: maskStack.length === 0 ? 'add' : 'add',
+        visible: true,
+        inverted: false,
+        feather: kind === 'smart-brush' ? 2 : 0,
+      };
+      commitHistorySnapshot(slides);
+      updateMaskStack([...maskStack, item]);
+      setSelectedMaskId(newId);
+      setMaskModalMaskId(newId);
+      setMaskModalLayerId(selectedImage.id);
+      return;
+    }
+
+    if (kind === 'linear-gradient' || kind === 'radial-gradient') {
+      const item: StudioMaskItem = {
+        id: newId,
+        name: `Máscara ${nextNum}`,
+        kind,
+        operation: 'add',
+        visible: true,
+        inverted: false,
+        feather: 20,
+        angle: 180,
+        position: kind === 'linear-gradient' ? 50 : 55,
+      };
+      commitHistorySnapshot(slides);
+      updateMaskStack([...maskStack, item]);
+      setSelectedMaskId(newId);
+      return;
+    }
+
+    // Assunto ou Fundo via IA local (@imgly/background-removal)
+    segAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    segAbortRef.current = ctrl;
+    setProcessing(true);
+    setStatusMsg(null);
+    setSegProgress({ pct: 2, stage: 'Iniciando segmentação...' });
+
+    try {
+      const src = selectedImage.resolvedUrl || selectedImage.src;
+      const res = await runSmartSegmentation(src, {
+        target: kind === 'background' ? 'background' : 'subject',
+        signal: ctrl.signal,
+        onProgress: (pct, stage) => setSegProgress({ pct, stage }),
+      });
+      if (!res.ok) {
+        if (!res.aborted) setStatusMsg(res.error);
+        return;
+      }
+
+      const [thumb, persisted] = await Promise.all([
+        createMaskThumbnail(res.maskBlob),
+        persistMaskBlobToVault({
+          maskId: newId,
+          maskBlob: res.maskBlob,
+          fallbackDataUrl: res.maskDataUrl,
+          organizationId: selectedImage.vaultRef?.organizationId || undefined,
+          adapter,
+        }),
+      ]);
+
+      const item: StudioMaskItem = {
+        id: newId,
+        name: `Máscara ${nextNum}`,
+        kind,
+        operation: 'add',
+        visible: true,
+        inverted: false,
+        feather: 0,
+        assetId: persisted.assetId,
+        vaultRelativePath: persisted.vaultRelativePath,
+        resolvedUrl: persisted.resolvedUrl,
+        localMaskDataUrl: persisted.localMaskDataUrl,
+        thumbnailUrl: thumb,
+      };
+      commitHistorySnapshot(slides);
+      updateMaskStack([...maskStack, item]);
+      setSelectedMaskId(newId);
+      setStatusMsg(
+        res.usedFallback
+          ? 'Segmentação aplicada via fallback local 2D.'
+          : `${kind === 'background' ? 'Fundo' : 'Assunto'} segmentado com sucesso!`
+      );
+    } finally {
+      setProcessing(false);
+      setSegProgress(null);
+      segAbortRef.current = null;
+    }
   };
 
   const handleRunSolidBgRemoval = async () => {
@@ -164,8 +317,262 @@ export function StudioMaskPanel() {
 
   return (
     <div className="space-y-3 text-fg text-xs">
+      {/* Pilha de Máscaras Estilo Lightroom */}
+      <div className="p-2.5 rounded-2xl bg-surface-hover/40 border border-border-subtle space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-fg-muted">
+            Máscaras ({maskStack.length})
+          </span>
+          <div className="relative" ref={addMenuRef}>
+            <button
+              type="button"
+              disabled={processing}
+              onClick={() => setAddMenuOpen((v) => !v)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[#FFCC00] text-black font-bold text-[11px] hover:bg-[#FFD633] disabled:opacity-50 cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[14px]">add</span>
+              <span>Nova Máscara</span>
+            </button>
+            {addMenuOpen && (
+              <div className="absolute right-0 mt-1.5 w-48 z-30 rounded-2xl bg-surface border border-border-subtle shadow-xl p-1.5 space-y-0.5">
+                {(
+                  [
+                    { kind: 'subject', label: 'Selecionar Assunto', icon: 'person_search' },
+                    { kind: 'background', label: 'Selecionar Fundo', icon: 'wallpaper' },
+                    { kind: 'smart-brush', label: 'Pincel Inteligente', icon: 'auto_fix_high' },
+                    { kind: 'brush', label: 'Pincel Manual', icon: 'brush' },
+                    { kind: 'linear-gradient', label: 'Gradiente Linear', icon: 'gradient' },
+                    { kind: 'radial-gradient', label: 'Gradiente Radial', icon: 'vignette' },
+                  ] as { kind: StudioMaskSourceKind; label: string; icon: string }[]
+                ).map((opt) => (
+                  <button
+                    key={opt.kind}
+                    type="button"
+                    onClick={() => handleAddMaskSource(opt.kind)}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-left text-[11px] font-semibold text-fg hover:bg-surface-hover cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[15px] text-fg-secondary">{opt.icon}</span>
+                    <span>{opt.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {segProgress && (
+          <div className="p-2 rounded-xl bg-surface border border-border-subtle space-y-1.5">
+            <div className="flex items-center justify-between text-[10px] font-semibold text-fg-secondary">
+              <span className="truncate">{segProgress.stage}</span>
+              <span className="font-mono">{segProgress.pct}%</span>
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-surface-hover overflow-hidden">
+              <div
+                className="h-full bg-[#FFCC00] transition-all duration-150"
+                style={{ width: `${segProgress.pct}%` }}
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => segAbortRef.current?.abort()}
+              className="text-[10px] font-bold text-red-400 hover:underline cursor-pointer"
+            >
+              Cancelar segmentação
+            </button>
+          </div>
+        )}
+
+        {maskStack.length > 0 && (
+          <div className="space-y-1.5">
+            {maskStack.map((item, idx) => {
+              const isSelected = selectedMaskId === item.id;
+              return (
+                <div
+                  key={item.id}
+                  onClick={() => setSelectedMaskId(item.id)}
+                  className={`p-1.5 rounded-xl border flex items-center gap-2 transition-all cursor-pointer ${
+                    isSelected
+                      ? 'bg-surface border-[#FFCC00]'
+                      : 'bg-surface/70 border-border-subtle hover:border-border-strong'
+                  }`}
+                >
+                  {/* Miniatura */}
+                  <div className="w-8 h-8 rounded-lg overflow-hidden bg-black/70 border border-border-subtle shrink-0 flex items-center justify-center">
+                    {item.thumbnailUrl ? (
+                      <img src={item.thumbnailUrl} alt={item.name} className="w-full h-full object-cover" />
+                    ) : (
+                      <span className="material-symbols-outlined text-[15px] text-fg-muted">
+                        {item.kind === 'linear-gradient'
+                          ? 'gradient'
+                          : item.kind === 'radial-gradient'
+                          ? 'vignette'
+                          : item.kind === 'smart-brush'
+                          ? 'auto_fix_high'
+                          : 'brush'}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Nome + Tipo */}
+                  <div className="min-w-0 flex-1">
+                    {editingMaskNameId === item.id ? (
+                      <input
+                        type="text"
+                        value={editingMaskNameVal}
+                        autoFocus
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => setEditingMaskNameVal(e.target.value)}
+                        onBlur={() => {
+                          if (editingMaskNameVal.trim()) {
+                            updateMaskItem(item.id, { name: editingMaskNameVal.trim() });
+                          }
+                          setEditingMaskNameId(null);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            if (editingMaskNameVal.trim()) {
+                              updateMaskItem(item.id, { name: editingMaskNameVal.trim() });
+                            }
+                            setEditingMaskNameId(null);
+                          } else if (e.key === 'Escape') {
+                            setEditingMaskNameId(null);
+                          }
+                        }}
+                        className="w-full px-1 py-0.5 text-[11px] font-bold bg-surface-hover rounded border border-[#FFCC00] outline-none"
+                      />
+                    ) : (
+                      <div
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          setEditingMaskNameId(item.id);
+                          setEditingMaskNameVal(item.name);
+                        }}
+                        className="text-[11px] font-bold truncate"
+                        title="Duplo clique para renomear"
+                      >
+                        {item.name}
+                      </div>
+                    )}
+                    <div className="flex items-center gap-1 mt-0.5">
+                      {idx > 0 && (
+                        <div className="inline-flex rounded-md bg-surface-hover p-0.5 gap-0.5" onClick={(e) => e.stopPropagation()}>
+                          {(
+                            [
+                              { op: 'add', label: '+' },
+                              { op: 'subtract', label: '-' },
+                              { op: 'intersect', label: '∩' },
+                            ] as { op: StudioMaskOperation; label: string }[]
+                          ).map((b) => (
+                            <button
+                              key={b.op}
+                              type="button"
+                              onClick={() => updateMaskItem(item.id, { operation: b.op })}
+                              className={`px-1.5 py-0 rounded text-[10px] font-black cursor-pointer ${
+                                item.operation === b.op
+                                  ? 'bg-[#FFCC00] text-black'
+                                  : 'text-fg-muted hover:text-fg'
+                              }`}
+                              title={b.op === 'add' ? 'Adicionar (+)' : b.op === 'subtract' ? 'Subtrair (-)' : 'Interseção (∩)'}
+                            >
+                              {b.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Ações rápidas */}
+                  <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                    {(item.kind === 'brush' || item.kind === 'smart-brush' || item.kind === 'subject' || item.kind === 'background') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMaskModalMaskId(item.id);
+                          setMaskModalLayerId(selectedImage.id);
+                        }}
+                        className="p-1 rounded-lg text-fg-secondary hover:text-fg hover:bg-surface-hover cursor-pointer"
+                        title="Editar no pincel"
+                      >
+                        <span className="material-symbols-outlined text-[14px]">edit</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => updateMaskItem(item.id, { inverted: !item.inverted })}
+                      className={`p-1 rounded-lg cursor-pointer ${
+                        item.inverted ? 'text-[#FFCC00] bg-[#FFCC00]/15' : 'text-fg-secondary hover:text-fg hover:bg-surface-hover'
+                      }`}
+                      title="Inverter máscara"
+                    >
+                      <span className="material-symbols-outlined text-[14px]">invert_colors</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateMaskItem(item.id, { visible: !item.visible })}
+                      className="p-1 rounded-lg text-fg-secondary hover:text-fg hover:bg-surface-hover cursor-pointer"
+                      title={item.visible ? 'Ocultar' : 'Mostrar'}
+                    >
+                      <span className="material-symbols-outlined text-[14px]">
+                        {item.visible ? 'visibility' : 'visibility_off'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        commitHistorySnapshot(slides);
+                        updateMaskStack(maskStack.filter((m) => m.id !== item.id));
+                        if (selectedMaskId === item.id) setSelectedMaskId(null);
+                      }}
+                      className="p-1 rounded-lg text-fg-muted hover:text-red-400 hover:bg-surface-hover cursor-pointer"
+                      title="Remover máscara"
+                    >
+                      <span className="material-symbols-outlined text-[14px]">delete</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {activeMaskItem && (activeMaskItem.kind === 'linear-gradient' || activeMaskItem.kind === 'radial-gradient') && (
+          <div className="p-2 rounded-xl bg-surface border border-border-subtle space-y-2">
+            {activeMaskItem.kind === 'linear-gradient' && (
+              <StudioLiveSlider
+                id={`stack-grad-angle-${activeMaskItem.id}`}
+                label="Ângulo"
+                value={activeMaskItem.angle ?? 180}
+                min={0}
+                max={360}
+                unit="°"
+                onChange={(val) => updateMaskItem(activeMaskItem.id, { angle: val })}
+              />
+            )}
+            <StudioLiveSlider
+              id={`stack-grad-pos-${activeMaskItem.id}`}
+              label="Posição"
+              value={activeMaskItem.position ?? 50}
+              min={10}
+              max={90}
+              unit="%"
+              onChange={(val) => updateMaskItem(activeMaskItem.id, { position: val })}
+            />
+            <StudioLiveSlider
+              id={`stack-grad-feather-${activeMaskItem.id}`}
+              label="Difusão"
+              value={activeMaskItem.feather ?? 20}
+              min={0}
+              max={80}
+              unit="px"
+              onChange={(val) => updateMaskItem(activeMaskItem.id, { feather: val })}
+            />
+          </div>
+        )}
+      </div>
+
       {/* 4 Subperfis Enxutos (sticky no topo ao rolar) */}
-      <div className="sticky top-0 z-10 bg-surface/95 backdrop-blur-md pt-0.5 pb-1 -mx-1 px-1 flex items-center gap-1 overflow-x-auto no-scrollbar">
+      <div className="sticky top-0 z-10 bg-surface/95 backdrop-blur-md pt-0.5 pb-1 -mx-1 px-1 flex items-center gap-1 overflow-x-auto no-scrollbar [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {MASK_SUBTABS.map((t) => (
           <button
             key={t.id}

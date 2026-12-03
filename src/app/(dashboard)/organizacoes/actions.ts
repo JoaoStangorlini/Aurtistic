@@ -483,7 +483,7 @@ export async function syncHubOrganizationsAction(): Promise<{
   }
 
   revalidatePath('/labdiv');
-  revalidatePath('/servidor');
+  revalidatePath('/studio');
   revalidatePath('/organizacoes');
 
   const refreshed = await getUserOrganizationsAction();
@@ -844,7 +844,7 @@ export async function convertMeetingAgendaItemToTaskAction(input: {
   }
 
   revalidatePath('/labdiv');
-  revalidatePath('/servidor');
+  revalidatePath('/studio');
   revalidatePath('/');
   return { ok: true, taskId, task: insertedTask || taskToSave };
 }
@@ -1155,7 +1155,7 @@ export async function createOrganizationAction(input: {
 
   revalidatePath('/');
   revalidatePath('/labdiv');
-  revalidatePath('/servidor');
+  revalidatePath('/studio');
   return { ok: true, organization: data };
 }
 
@@ -1351,7 +1351,7 @@ export async function joinOrganizationByCodeAction(input: {
 
   revalidatePath('/');
   revalidatePath('/labdiv');
-  revalidatePath('/servidor');
+  revalidatePath('/studio');
   return { ok: true, result: data };
 }
 

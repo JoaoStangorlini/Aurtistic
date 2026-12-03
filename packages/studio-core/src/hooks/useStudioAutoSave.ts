@@ -10,7 +10,7 @@ export type StudioAutoSaveStatus = 'idle' | 'saving' | 'saved' | 'local_offline'
 
 export interface UseStudioAutoSaveOptions {
   stage: StudioStage;
-  activeDraftSlot: 1 | 2 | 3 | null;
+  activeDraftSlot: number | null;
   draft: StudioDraft | null;
   sessionKey?: string;
   isHydrating?: boolean;
@@ -37,7 +37,7 @@ interface FrozenPendingSnapshot {
   sessionKey: string;
   draft: StudioDraft;
   sig: string;
-  slot: 1 | 2 | 3;
+  slot: number;
   scope: 'personal' | 'org';
   orgSlug: string;
   scopeKey?: string;
@@ -220,7 +220,7 @@ export function useStudioAutoSave({
       }
 
       const currentPending = pendingDraftRef.current;
-      const effectiveSlot: 1 | 2 | 3 = currentPending?.slot || activeDraftSlot || 1;
+      const effectiveSlot: number = currentPending?.slot || activeDraftSlot || 1;
       const baseDraft = currentPending?.draft || (draft ? { ...draft, slotIndex: effectiveSlot } : null);
       if (!baseDraft) return true;
 
@@ -322,7 +322,7 @@ export function useStudioAutoSave({
   useEffect(() => {
     if (stage !== 'editor' || !draft || isHydrating) return;
 
-    const effectiveSlot: 1 | 2 | 3 = activeDraftSlot || draft.slotIndex || 1;
+    const effectiveSlot: number = activeDraftSlot || draft.slotIndex || 1;
     const normalizedDraft: StudioDraft = {
       ...draft,
       slotIndex: effectiveSlot,

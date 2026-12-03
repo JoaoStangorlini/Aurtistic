@@ -6,7 +6,7 @@ export interface ModulesConfig {
   portfolio: boolean;
   curriculo: boolean;
   servidor: boolean;
-  defaultRoute: string; // '/', '/servidor', '/portfolio', '/resumo', '/curriculo'
+  defaultRoute: string; // '/', '/studio', '/portfolio', '/resumo', '/curriculo'
 }
 
 export const MODULES_STORAGE_KEY = 'aurtistic_modules_config';
@@ -47,8 +47,8 @@ export const MODULE_PRESETS: ModulePreset[] = [
   },
   {
     id: 'server-only',
-    name: '🗄️ Gestão & Servidor',
-    description: 'Gestão institucional, equipes e cofre em nuvem de 25 GB.',
+    name: '🗄️ Studio & Cofre',
+    description: 'Projetos, gestão institucional, equipes e cofre em nuvem de 25 GB.',
     icon: 'dns',
     config: {
       tasks: false,
@@ -57,7 +57,7 @@ export const MODULE_PRESETS: ModulePreset[] = [
       portfolio: false,
       curriculo: false,
       servidor: true,
-      defaultRoute: '/servidor',
+      defaultRoute: '/studio',
     },
   },
   {

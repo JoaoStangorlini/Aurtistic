@@ -973,7 +973,7 @@ export function StudioVideoWorkbench({
         ticket: session.writeTicket,
         ensureFreshTicket: async () => {
           const fresh = await adapter.projects.issueMediaSession({
-            organizationId: project.organization_id,
+            organizationId: project.organization_id || '',
           });
           return fresh.writeTicket || session.writeTicket!;
         },
@@ -1367,7 +1367,7 @@ export function StudioVideoWorkbench({
         let streamExpiresAt: number | undefined;
         if (project.organization_id) {
           const session = await adapter.projects.issueMediaSession({
-            organizationId: project.organization_id,
+            organizationId: project.organization_id || '',
           });
           if (!session.ok || !session.writeTicket || !session.canWriteOrgVault) {
             throw Object.assign(new Error('Edge indisponível para envio de voz'), { status: 503 });
@@ -1383,7 +1383,7 @@ export function StudioVideoWorkbench({
           relativePath =
             uploadRes?.item?.relativePath || `${ORG_DRIVE_PATHS.COMM_MUSIC_AUDIO_BANK}/${fileName}`;
           const signed = await adapter.projects.issueMediaSession({
-            organizationId: project.organization_id,
+            organizationId: project.organization_id || '',
             clipPaths: [relativePath],
           });
           streamUrl = signed.refreshedStreams?.[relativePath]?.streamUrl;
@@ -2543,7 +2543,7 @@ export function StudioVideoWorkbench({
                 <StudioVideoVoiceAndAssets
                   userId={currentUserId || ''}
                   projectId={project.id}
-                  orgSlug={project.organization_id}
+                  orgSlug={project.organization_id ?? undefined}
                   callbacks={voiceCallbacks}
                   getStartSec={() => playheadStoreRef.current.getSnapshot().currentTimeSec}
                   validateV2OverlayAllowed={videoNleEngine.validateV2OverlayAllowed}

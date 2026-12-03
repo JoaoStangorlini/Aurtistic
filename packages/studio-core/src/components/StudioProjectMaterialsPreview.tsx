@@ -116,7 +116,7 @@ export function StudioProjectMaterialsPreview({
             Materiais criados neste projeto
           </h4>
           <p className="text-[11px] text-fg-muted">
-            Tudo o que você criar ou finalizar no Studio aparece aqui para visualização da equipe antes da revisão final.
+            Tudo o que você criar ou finalizar no Designer aparece aqui para visualização da equipe antes da revisão final.
           </p>
         </div>
       </div>
@@ -157,7 +157,7 @@ export function StudioProjectMaterialsPreview({
                   className="px-3 py-1.5 rounded-lg bg-accent-primary text-on-accent-primary hover:bg-accent-primary-hover font-bold cursor-pointer flex items-center gap-1 shrink-0"
                 >
                   <span className="material-symbols-outlined text-[15px]">edit</span>
-                  <span>Editar no Studio</span>
+                  <span>Editar no Designer</span>
                 </button>
               </div>
 
@@ -299,7 +299,7 @@ export function StudioProjectMaterialsPreview({
                 className="px-3.5 py-1.5 rounded-xl bg-accent-primary text-on-accent-primary hover:bg-accent-primary-hover text-xs font-bold cursor-pointer flex items-center gap-1"
               >
                 <span className="material-symbols-outlined text-[15px]">edit</span>
-                <span>Editar no Studio</span>
+                <span>Editar no Designer</span>
               </button>
             </div>
           </div>

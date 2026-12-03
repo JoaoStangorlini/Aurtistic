@@ -77,8 +77,8 @@ async function run() {
   console.log('=== M0: Testes de Regressão de Acesso ao Cofre do Studio ===');
 
   // ── Parte 1: Contratos estáticos (studio-actions.ts, server.js, StudioVaultBrowserModal.tsx) ──
-  const studioActionsSrc = fs.readFileSync(
-    path.join(ROOT_DIR, 'src/app/(dashboard)/organizacoes/studio-actions.ts'),
+  const vaultFolderServiceSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/lib/studio/vault-folder-service.ts'),
     'utf8'
   );
   const serverSrc = fs.readFileSync(path.join(ROOT_DIR, 'servidor/server.js'), 'utf8');
@@ -87,15 +87,14 @@ async function run() {
     'utf8'
   );
 
-  // 1.1 listVaultFolderAction passos 3 (org->org) e 4 (listagem padrão) devem usar purpose: 'vault' + readOnly: true
-  const listFnStart = studioActionsSrc.indexOf('export async function listVaultFolderAction');
-  const listFnEnd = studioActionsSrc.indexOf('export async function rehydrateStudioDraftAction');
-  assert.ok(listFnStart > 0 && listFnEnd > listFnStart, 'listVaultFolderAction deve existir em studio-actions.ts');
-  const listFnBody = studioActionsSrc.slice(listFnStart, listFnEnd);
+  // 1.1 listVaultFolderForUser passos 3 (org->org) e 4 (listagem padrão) devem usar purpose: 'vault' + readOnly: true
+  const listFnStart = vaultFolderServiceSrc.indexOf('export async function listVaultFolderForUser');
+  assert.ok(listFnStart > 0, 'listVaultFolderForUser deve existir em vault-folder-service.ts');
+  const listFnBody = vaultFolderServiceSrc.slice(listFnStart);
 
   const passo4Idx = listFnBody.indexOf('// 4. Listagem padrão');
   assert.ok(passo4Idx > 0, 'Passo 4 de listVaultFolderAction deve existir');
-  const passo4TicketBlock = listFnBody.slice(passo4Idx, passo4Idx + 450);
+  const passo4TicketBlock = listFnBody.slice(passo4Idx, passo4Idx + 700);
   assert.match(passo4TicketBlock, /purpose:\s*'vault'/, 'Passo 4 deve assinar ticket com purpose: "vault"');
   assert.match(passo4TicketBlock, /readOnly:\s*true/, 'Passo 4 deve assinar ticket com readOnly: true');
   assert.doesNotMatch(passo4TicketBlock, /purpose:\s*'share'/, 'Passo 4 NÃO pode usar purpose: "share" sem prefixo');

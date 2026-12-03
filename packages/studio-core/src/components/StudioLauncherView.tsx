@@ -4,6 +4,10 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useStudio } from './StudioContext';
 import {
+  StudioTransferModal,
+  type StudioTransferModalSource,
+} from './StudioTransferModal';
+import {
   StudioModeToggle,
   STUDIO_PROJECT_TYPE_LABELS,
   useStudioMode,
@@ -36,6 +40,10 @@ export function StudioLauncherView({ orgSlug }: { orgSlug?: string | null }) {
     loadTemplate,
     resetToBlank,
     renameDraft,
+    duplicateDraft,
+    moveDraftToTrash,
+    restoreDraftFromTrash,
+    deleteDraftSlot,
     scope,
     organizationId,
     openProject,
@@ -44,6 +52,46 @@ export function StudioLauncherView({ orgSlug }: { orgSlug?: string | null }) {
   } = useStudio();
   const [renamingDraftKey, setRenamingDraftKey] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
+  const [transferSource, setTransferSource] = useState<StudioTransferModalSource | null>(null);
+  const [showAllDrafts, setShowAllDrafts] = useState(false);
+  const [openCardMenuKey, setOpenCardMenuKey] = useState<string | null>(null);
+  const [showTrashView, setShowTrashView] = useState(false);
+  const [trashDrafts, setTrashDrafts] = useState<StudioDraft[]>([]);
+  const [trashLoading, setTrashLoading] = useState(false);
+  const [isOrgAdminForTrash, setIsOrgAdminForTrash] = useState(false);
+
+  useEffect(() => {
+    if (!openCardMenuKey) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-draft-card-menu]')) return;
+      setOpenCardMenuKey(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenCardMenuKey(null);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openCardMenuKey]);
+
+  const loadTrashDrafts = async () => {
+    if (!adapter.drafts.listTrash) return;
+    setTrashLoading(true);
+    try {
+      const res = await adapter.drafts.listTrash({
+        scope,
+        orgSlug: isPersonal ? undefined : orgSlug || tokens.themeId,
+      });
+      setTrashDrafts(Array.isArray(res.drafts) ? res.drafts : []);
+      setIsOrgAdminForTrash(Boolean(res.isOrgAdmin) || isPersonal);
+    } finally {
+      setTrashLoading(false);
+    }
+  };
   const { isSimple } = useStudioMode();
   const { tokens } = useOrganizationBrand();
   const isPersonal = scope === 'personal' || !organizationId;
@@ -122,12 +170,8 @@ export function StudioLauncherView({ orgSlug }: { orgSlug?: string | null }) {
   }, [effectiveSlug, adapter]);
 
   useEffect(() => {
-    if (isPersonal || !organizationId) {
-      setOrgProjects([]);
-      return;
-    }
     let cancelled = false;
-    adapter.projects.list(organizationId).then((res) => {
+    adapter.projects.list(isPersonal ? null : organizationId ?? null).then((res) => {
       if (!cancelled && res.ok) setOrgProjects(res.projects);
     });
     return () => {
@@ -140,14 +184,14 @@ export function StudioLauncherView({ orgSlug }: { orgSlug?: string | null }) {
   const handleQuickCreateProject = async (
     initialPhase: 'sugestao' | 'elaboracao' | 'criacao'
   ) => {
-    if (isPersonal || !organizationId || !quickTitle.trim()) {
+    if ((!isPersonal && !organizationId) || !quickTitle.trim()) {
       setQuickError('Informe um título para começar.');
       return;
     }
     setQuickCreating(true);
     setQuickError(null);
     const res = await adapter.projects.create({
-      organizationId,
+      organizationId: isPersonal ? null : organizationId ?? null,
       title: quickTitle.trim(),
       projectType:
         initialPhase === 'elaboracao'
@@ -475,11 +519,12 @@ export function StudioLauncherView({ orgSlug }: { orgSlug?: string | null }) {
       );
     }
 
+    const sorted = [...drafts].sort(
+      (a, b) => (Date.parse(b.updatedAt || '0') || 0) - (Date.parse(a.updatedAt || '0') || 0)
+    );
     return (
       <div className="divide-y divide-border-subtle">
-        {([1, 2, 3] as const).map((slot) => {
-          const draft = drafts.find((d) => d.slotIndex === slot);
-          if (!draft) return null;
+        {sorted.map((draft) => {
           const editorLabel =
             draft.editorType === 'grafica'
               ? 'Gráfico'
@@ -487,11 +532,11 @@ export function StudioLauncherView({ orgSlug }: { orgSlug?: string | null }) {
                 ? 'Vídeo'
                 : 'Imagem';
           const isPublished = draft.draftStatus === 'published';
-          const rowKey = `list-${draft.draftId || draft.id || slot}`;
+          const rowKey = `list-${draft.dbId || draft.draftId || draft.id || draft.slotIndex}`;
           const isRenaming = renamingDraftKey === rowKey;
           return (
             <div
-              key={slot}
+              key={rowKey}
               className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
             >
               <div className="flex-1 min-w-0">
@@ -528,7 +573,7 @@ export function StudioLauncherView({ orgSlug }: { orgSlug?: string | null }) {
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
                         const clean = renameValue.trim();
-                        if (clean) void renameDraft({ draftId: draft.dbId || draft.draftId || draft.id, slotIndex: slot }, clean);
+                        if (clean) void renameDraft({ draftId: draft.dbId || draft.draftId || draft.id, slotIndex: draft.slotIndex }, clean);
                         setRenamingDraftKey(null);
                       } else if (e.key === 'Escape') {
                         setRenamingDraftKey(null);
@@ -537,7 +582,7 @@ export function StudioLauncherView({ orgSlug }: { orgSlug?: string | null }) {
                     onBlur={() => {
                       const clean = renameValue.trim();
                       if (clean && clean !== draft.title) {
-                        void renameDraft({ draftId: draft.dbId || draft.draftId || draft.id, slotIndex: slot }, clean);
+                        void renameDraft({ draftId: draft.dbId || draft.draftId || draft.id, slotIndex: draft.slotIndex }, clean);
                       }
                       setRenamingDraftKey(null);
                     }}
@@ -688,7 +733,7 @@ export function StudioLauncherView({ orgSlug }: { orgSlug?: string | null }) {
               {isPersonal ? 'person' : 'corporate_fare'}
             </span>
             <span className="text-xs font-mono font-bold uppercase tracking-wider text-fg truncate">
-              {isPersonal ? 'Studio Pessoal' : tokens.displayName || 'Organização'}
+              {isPersonal ? 'Designer Pessoal' : tokens.displayName || 'Organização'}
             </span>
           </div>
 
@@ -700,7 +745,7 @@ export function StudioLauncherView({ orgSlug }: { orgSlug?: string | null }) {
             {isPersonal ? 'ESPAÇO PESSOAL ISOLADO' : tokens.badgeTag}
           </span>
           <h1 className="text-2xl md:text-3xl font-black text-fg">
-            {isPersonal ? 'Meu Estúdio Pessoal' : 'HUB Studio'}
+            {isPersonal ? 'Meu Designer Pessoal' : 'HUB Studio'}
           </h1>
           <p className="text-xs text-fg-muted">
             {isPersonal
@@ -712,124 +757,335 @@ export function StudioLauncherView({ orgSlug }: { orgSlug?: string | null }) {
         </div>
       </header>
 
-      {/* Continuar de onde parou — Rascunhos salvos automaticamente no Cofre */}
-      {drafts.length > 0 && (
-        <section className="rounded-2xl border border-border-subtle bg-surface/90 p-3 space-y-2">
-          <div className="flex items-center justify-between gap-2">
+      {/* Continuar de onde parou / Lixeira da Organização */}
+      {(drafts.length > 0 || showTrashView) && (
+        <section className="rounded-2xl border border-border-subtle bg-surface/90 p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2 min-w-0">
               <span className="material-symbols-outlined text-[18px] text-[var(--accent-primary-text)] shrink-0">
-                history
+                {showTrashView ? 'delete_outline' : 'history'}
               </span>
               <span className="text-xs font-black uppercase tracking-wider text-fg">
-                Continuar de onde parou
+                {showTrashView
+                  ? isPersonal
+                    ? 'Lixeira de Rascunhos'
+                    : 'Lixeira da Organização'
+                  : 'Continuar de onde parou'}
               </span>
-              <span className="text-[10px] font-mono text-fg-muted">
-                · Rascunhos recentes no Cofre
+              <span className="text-[10px] font-mono text-fg-muted hidden sm:inline">
+                {showTrashView
+                  ? '· Rascunhos movidos para lixeira'
+                  : `· ${drafts.length} rascunho(s) no Cofre`}
               </span>
             </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !showTrashView;
+                  setShowTrashView(next);
+                  if (next) void loadTrashDrafts();
+                }}
+                className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                  showTrashView
+                    ? 'border-accent-primary bg-accent-primary/15 text-[var(--accent-primary-text)]'
+                    : 'border-border-subtle bg-app text-fg-muted hover:text-fg'
+                }`}
+              >
+                <span className="material-symbols-outlined text-[14px]">
+                  {showTrashView ? 'arrow_back' : 'delete'}
+                </span>
+                <span>{showTrashView ? 'Voltar aos Rascunhos' : isPersonal ? 'Lixeira' : 'Lixeira da Org'}</span>
+              </button>
+            </div>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            {[...drafts]
-              .sort((a, b) => (Date.parse(b.updatedAt || '0') || 0) - (Date.parse(a.updatedAt || '0') || 0))
-              .map((d) => {
-                const edLabel =
-                  d.editorType === 'grafica'
-                    ? 'Gráfico'
-                    : d.editorType === 'video'
-                      ? 'Vídeo'
-                      : 'Imagem';
-                const isPub = d.draftStatus === 'published';
-                const cardKey = `resume-${d.draftId || d.id || d.slotIndex}`;
-                const isRenamingCard = renamingDraftKey === cardKey;
-                return (
-                  <div
-                    key={`resume-${d.slotIndex}`}
-                    className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-border-subtle bg-app/70 hover:bg-surface-hover hover:border-[var(--accent-primary-text)]/50 text-left transition-all group"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 mb-0.5">
-                        <span className="text-[9px] font-mono font-bold uppercase text-[var(--accent-secondary-text)]">
-                          {edLabel}
-                        </span>
-                        <span
-                          className={`px-1 py-0.2 rounded text-[9px] font-bold uppercase ${
-                            isPub ? 'bg-emerald-500/15 text-emerald-400' : 'bg-amber-500/15 text-amber-400'
-                          }`}
-                        >
-                          {isPub ? 'Publicado' : 'Rascunho'}
+
+          {showTrashView ? (
+            trashLoading ? (
+              <div className="py-6 text-center text-xs text-fg-muted">Carregando lixeira...</div>
+            ) : trashDrafts.length === 0 ? (
+              <div className="py-6 text-center text-xs text-fg-muted">
+                Nenhum rascunho na lixeira.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {trashDrafts.map((td) => {
+                  const tKey = `trash-${td.dbId || td.draftId || td.id}`;
+                  return (
+                    <div
+                      key={tKey}
+                      className="flex flex-col justify-between gap-2 p-3 rounded-xl border border-border-subtle bg-app/70"
+                    >
+                      <div className="min-w-0">
+                        <span className="text-xs font-bold text-fg block truncate">{td.title || 'Rascunho'}</span>
+                        <span className="text-[10px] text-fg-muted block truncate">
+                          {td.aspectRatio} · {td.slides?.length || 1} tela(s)
+                          {td.deletedAt
+                            ? ` · Movido em ${new Date(td.deletedAt).toLocaleDateString('pt-BR')}`
+                            : ''}
                         </span>
                       </div>
-                      {isRenamingCard ? (
-                        <input
-                          type="text"
-                          value={renameValue}
-                          onChange={(e) => setRenameValue(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              const clean = renameValue.trim();
-                              if (clean) void renameDraft({ draftId: d.dbId || d.draftId || d.id, slotIndex: d.slotIndex }, clean);
-                              setRenamingDraftKey(null);
-                            } else if (e.key === 'Escape') {
-                              setRenamingDraftKey(null);
-                            }
-                          }}
-                          onBlur={() => {
-                            const clean = renameValue.trim();
-                            if (clean && clean !== d.title) {
-                              void renameDraft({ draftId: d.dbId || d.draftId || d.id, slotIndex: d.slotIndex }, clean);
-                            }
-                            setRenamingDraftKey(null);
-                          }}
-                          autoFocus
-                          maxLength={120}
-                          className="w-full px-1.5 py-0.5 rounded bg-surface border border-accent-primary text-xs font-bold text-fg focus:outline-hidden"
-                        />
-                      ) : (
+                      <div className="flex items-center justify-end gap-2 pt-1">
                         <button
                           type="button"
-                          onClick={() => loadDraft(d)}
-                          className="text-left w-full min-w-0 cursor-pointer"
+                          onClick={async () => {
+                            const ok = await restoreDraftFromTrash(td);
+                            if (ok) {
+                              setTrashDrafts((prev) => prev.filter((x) => (x.dbId || x.draftId || x.id) !== (td.dbId || td.draftId || td.id)));
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-accent-primary/15 text-[var(--accent-primary-text)] text-[11px] font-bold hover:bg-accent-primary/25 cursor-pointer"
                         >
-                          <span className="text-xs font-bold text-fg block truncate">{d.title}</span>
-                          <span className="text-[10px] text-fg-muted block truncate">
-                            {d.aspectRatio} · {d.slides?.length || 1} tela(s)
-                            {d.updatedAt
-                              ? ` · ${new Date(d.updatedAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`
-                              : ''}
-                          </span>
+                          Restaurar
                         </button>
-                      )}
+                        {(isOrgAdminForTrash || isPersonal) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              deleteDraftSlot(td.slotIndex, {
+                                draftId: td.draftId || td.id,
+                                dbId: td.dbId,
+                                storageKey: td.storageKey,
+                              });
+                              setTrashDrafts((prev) =>
+                                prev.filter((x) => (x.dbId || x.draftId || x.id) !== (td.dbId || td.draftId || td.id))
+                              );
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-red-500/15 text-red-500 text-[11px] font-bold hover:bg-red-500/25 cursor-pointer"
+                          >
+                            Excluir definitivamente
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRenameValue(d.title || '');
-                          setRenamingDraftKey(cardKey);
-                        }}
-                        title="Renomear"
-                        className="p-1 rounded-lg text-fg-muted hover:text-fg hover:bg-surface cursor-pointer opacity-70 group-hover:opacity-100"
+                  );
+                })}
+              </div>
+            )
+          ) : (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {(() => {
+                  const sortedDrafts = [...drafts].sort(
+                    (a, b) => (Date.parse(b.updatedAt || '0') || 0) - (Date.parse(a.updatedAt || '0') || 0)
+                  );
+                  const visibleDrafts = showAllDrafts ? sortedDrafts : sortedDrafts.slice(0, 9);
+                  return visibleDrafts.map((d) => {
+                    const edLabel =
+                      d.editorType === 'grafica'
+                        ? 'Gráfico'
+                        : d.editorType === 'video'
+                          ? 'Vídeo'
+                          : 'Imagem';
+                    const isPub = d.draftStatus === 'published';
+                    const cardKey = `resume-${d.dbId || d.draftId || d.id || d.slotIndex}`;
+                    const isRenamingCard = renamingDraftKey === cardKey;
+                    const isMenuOpen = openCardMenuKey === cardKey;
+                    return (
+                      <div
+                        key={cardKey}
+                        className="relative flex items-center justify-between gap-2 p-2.5 rounded-xl border border-border-subtle bg-app/70 hover:bg-surface-hover hover:border-[var(--accent-primary-text)]/50 text-left transition-all group"
                       >
-                        <span className="material-symbols-outlined text-[14px]">edit</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => loadDraft(d)}
-                        className="text-[11px] font-black text-[var(--accent-primary-text)] cursor-pointer group-hover:translate-x-0.5 transition-transform"
-                      >
-                        Retomar →
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-          </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 mb-0.5">
+                            <span className="text-[9px] font-mono font-bold uppercase text-[var(--accent-secondary-text)]">
+                              {edLabel}
+                            </span>
+                            <span
+                              className={`px-1 py-0.2 rounded text-[9px] font-bold uppercase ${
+                                isPub ? 'bg-emerald-500/15 text-emerald-400' : 'bg-amber-500/15 text-amber-400'
+                              }`}
+                            >
+                              {isPub ? 'Publicado' : 'Rascunho'}
+                            </span>
+                          </div>
+                          {isRenamingCard ? (
+                            <input
+                              type="text"
+                              value={renameValue}
+                              onChange={(e) => setRenameValue(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  const clean = renameValue.trim();
+                                  if (clean) void renameDraft({ draftId: d.dbId || d.draftId || d.id, slotIndex: d.slotIndex }, clean);
+                                  setRenamingDraftKey(null);
+                                } else if (e.key === 'Escape') {
+                                  setRenamingDraftKey(null);
+                                }
+                              }}
+                              onBlur={() => {
+                                const clean = renameValue.trim();
+                                if (clean && clean !== d.title) {
+                                  void renameDraft({ draftId: d.dbId || d.draftId || d.id, slotIndex: d.slotIndex }, clean);
+                                }
+                                setRenamingDraftKey(null);
+                              }}
+                              autoFocus
+                              maxLength={120}
+                              className="w-full px-1.5 py-0.5 rounded bg-surface border border-accent-primary text-xs font-bold text-fg focus:outline-hidden"
+                            />
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => loadDraft(d)}
+                              className="text-left w-full min-w-0 cursor-pointer"
+                            >
+                              <span className="text-xs font-bold text-fg block truncate">{d.title}</span>
+                              <span className="text-[10px] text-fg-muted block truncate">
+                                {d.aspectRatio} · {d.slides?.length || 1} tela(s)
+                                {d.updatedAt
+                                  ? ` · ${new Date(d.updatedAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`
+                                  : ''}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0" data-draft-card-menu>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRenameValue(d.title || '');
+                              setRenamingDraftKey(cardKey);
+                            }}
+                            title="Renomear"
+                            className="p-1 rounded-lg text-fg-muted hover:text-fg hover:bg-surface cursor-pointer opacity-70 group-hover:opacity-100"
+                          >
+                            <span className="material-symbols-outlined text-[14px]">edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setOpenCardMenuKey(isMenuOpen ? null : cardKey)}
+                            title="Mais ações"
+                            aria-expanded={isMenuOpen}
+                            className="p-1 rounded-lg text-fg-muted hover:text-fg hover:bg-surface cursor-pointer opacity-80 group-hover:opacity-100"
+                          >
+                            <span className="material-symbols-outlined text-[16px]">more_vert</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => loadDraft(d)}
+                            className="text-[11px] font-black text-[var(--accent-primary-text)] cursor-pointer group-hover:translate-x-0.5 transition-transform"
+                          >
+                            Retomar →
+                          </button>
+
+                          {isMenuOpen && (
+                            <>
+                              <div
+                                className="fixed inset-0 z-40 bg-black/30 sm:hidden"
+                                onClick={() => setOpenCardMenuKey(null)}
+                              />
+                              <div className="fixed inset-x-0 bottom-0 z-50 rounded-t-2xl border-t border-border-subtle bg-elevated p-3 space-y-1 shadow-2xl sm:absolute sm:inset-auto sm:right-2 sm:top-full sm:mt-1 sm:w-52 sm:rounded-xl sm:border sm:p-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenCardMenuKey(null);
+                                    setTransferSource({
+                                      type: 'draft',
+                                      id: d.dbId || d.draftId || d.id || String(d.slotIndex),
+                                      title: d.title || 'Rascunho',
+                                      orgSlug: d.orgSlug ?? orgSlug ?? null,
+                                      slotIndex: d.slotIndex,
+                                      draftSnapshot: d,
+                                    });
+                                  }}
+                                  className="w-full px-3 py-2 rounded-lg text-left text-xs font-medium text-fg hover:bg-surface-hover flex items-center gap-2 cursor-pointer"
+                                >
+                                  <span className="material-symbols-outlined text-[16px]">drive_file_move</span>
+                                  <span>Mover / Copiar</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenCardMenuKey(null);
+                                    void duplicateDraft(d);
+                                  }}
+                                  className="w-full px-3 py-2 rounded-lg text-left text-xs font-medium text-fg hover:bg-surface-hover flex items-center gap-2 cursor-pointer"
+                                >
+                                  <span className="material-symbols-outlined text-[16px]">content_copy</span>
+                                  <span>Duplicar</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenCardMenuKey(null);
+                                    void moveDraftToTrash(d);
+                                  }}
+                                  className="w-full px-3 py-2 rounded-lg text-left text-xs font-medium text-red-500 hover:bg-red-500/10 flex items-center gap-2 cursor-pointer"
+                                >
+                                  <span className="material-symbols-outlined text-[16px]">delete</span>
+                                  <span>{isPersonal ? 'Mover para Lixeira' : 'Mover para Lixeira da Org'}</span>
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  });
+                })()}
+              </div>
+              {drafts.length > 9 && (
+                <div className="flex justify-center pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowAllDrafts((v) => !v)}
+                    className="px-3 py-1.5 rounded-xl border border-border-subtle bg-app text-xs font-bold text-fg-muted hover:text-fg hover:bg-surface-hover cursor-pointer transition-colors"
+                  >
+                    {showAllDrafts ? 'Ver menos' : `Ver todos (${drafts.length})`}
+                  </button>
+                </div>
+              )}
+            </>
+          )}
         </section>
       )}
 
-      {/* ESCOPO PESSOAL ESTRITO (D10): sem projetos da organização, sem envio p/ org */}
+      {/* ESCOPO PESSOAL (Projetos Pessoais + Rascunhos + Criar Arte) */}
       {isPersonal ? (
         <div className="divide-y divide-border-subtle backdrop-card-list">
+          <section className="backdrop-card backdrop-card-compact py-1">
+            <button
+              type="button"
+              onClick={() => toggleSection('projects')}
+              aria-expanded={activeSection === 'projects'}
+              className="w-full flex items-center justify-between py-3 px-1 text-left hover:bg-surface-hover/40 rounded-lg transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="material-symbols-outlined text-[22px] text-[var(--accent-primary-text)] shrink-0">
+                  view_kanban
+                </span>
+                <div className="min-w-0">
+                  <span className="text-sm font-black text-fg block">
+                    Meus Projetos ({orgProjects.length})
+                  </span>
+                  <span className="text-[11px] text-fg-muted block truncate">
+                    Projetos pessoais, pastas, branches e dimensões
+                  </span>
+                </div>
+              </div>
+              <span
+                className={`material-symbols-outlined text-[20px] text-fg-muted transition-transform shrink-0 ${
+                  activeSection === 'projects'
+                    ? 'rotate-180 text-[var(--accent-primary-text)]'
+                    : ''
+                }`}
+              >
+                expand_more
+              </span>
+            </button>
+            {activeSection === 'projects' && (
+              <div className="pt-2 pb-4 px-1 animate-in fade-in">
+                <StudioOrgProjectsHub
+                  organizationId={null}
+                  orgSlug="personal"
+                  promotingDraft={promotingDraft}
+                  onClearPromotingDraft={() => setPromotingDraft(null)}
+                />
+              </div>
+            )}
+          </section>
+
           <section className="backdrop-card backdrop-card-compact py-1">
             <button
               type="button"
@@ -1007,12 +1263,15 @@ export function StudioLauncherView({ orgSlug }: { orgSlug?: string | null }) {
                     ) : (
                       <div className="divide-y divide-border-subtle">
                         {orgProjects.slice(0, 10).map((p) => (
-                          <button
+                          <div
                             key={p.id}
-                            type="button"
-                            onClick={() => openProject(p.id)}
-                            className="w-full flex items-center justify-between gap-2 py-2.5 px-1 hover:bg-surface-hover/40 rounded-lg text-left transition-colors cursor-pointer"
+                            className="w-full flex items-center justify-between gap-2 py-2.5 px-1 hover:bg-surface-hover/40 rounded-lg transition-colors group"
                           >
+                            <button
+                              type="button"
+                              onClick={() => openProject(p.id)}
+                              className="flex-1 min-w-0 flex items-center justify-between gap-2 text-left cursor-pointer"
+                            >
                             <div className="min-w-0">
                               <span className="text-xs font-bold text-fg block truncate">
                                 {p.title}
@@ -1022,10 +1281,26 @@ export function StudioLauncherView({ orgSlug }: { orgSlug?: string | null }) {
                                 {p.subteam_name ? ` • ${p.subteam_name}` : ''}
                               </span>
                             </div>
-                            <span className="text-[11px] font-bold text-[var(--accent-primary-text)] shrink-0">
-                              Abrir →
-                            </span>
-                          </button>
+                              <span className="text-[11px] font-bold text-[var(--accent-primary-text)] shrink-0">
+                                Abrir →
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setTransferSource({
+                                  type: 'project',
+                                  id: p.id,
+                                  title: p.title,
+                                  orgSlug: orgSlug ?? null,
+                                })
+                              }
+                              title="Mover / Copiar / Duplicar"
+                              className="p-1 rounded-lg text-fg-muted hover:text-fg hover:bg-surface cursor-pointer opacity-70 group-hover:opacity-100 shrink-0"
+                            >
+                              <span className="material-symbols-outlined text-[14px]">more_horiz</span>
+                            </button>
+                          </div>
                         ))}
                       </div>
                     )}
@@ -1353,7 +1628,7 @@ export function StudioLauncherView({ orgSlug }: { orgSlug?: string | null }) {
                 <div className="divide-y divide-border-subtle max-h-40 overflow-y-auto pr-1">
                   {drafts.map((d) => (
                     <div
-                      key={d.slotIndex}
+                      key={d.dbId || d.draftId || d.id || d.slotIndex}
                       className="py-2 flex items-center justify-between gap-2 text-xs"
                     >
                       <span className="truncate">{d.title || `Rascunho ${d.slotIndex}`}</span>
@@ -1440,6 +1715,25 @@ export function StudioLauncherView({ orgSlug }: { orgSlug?: string | null }) {
           </div>
         </div>
       )}
+      <StudioTransferModal
+        open={Boolean(transferSource)}
+        source={transferSource}
+        organizations={
+          organizationId && orgSlug
+            ? [{ id: organizationId, name: orgSlug, slug: orgSlug }]
+            : []
+        }
+        defaultOrgId={organizationId}
+        availableProjects={orgProjects.map((p) => ({
+          id: p.id,
+          title: p.title,
+          organization_id: p.organization_id ?? undefined,
+        }))}
+        onClose={() => setTransferSource(null)}
+        onSuccess={() => {
+          setTransferSource(null);
+        }}
+      />
     </div>
   );
 }

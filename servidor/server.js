@@ -5429,6 +5429,93 @@ app.post('/api/vault/upload', requireAdminSession, uploadVault.single('file'), (
   });
 });
 
+function verifySignedTenantTicketRaw(rawTicket) {
+  const clean = String(rawTicket || '').trim();
+  if (!clean || !clean.includes('.')) return { ok: false, status: 401, error: 'Ticket ausente ou malformado.' };
+  const [payloadB64, signature] = clean.split('.');
+  if (!payloadB64 || !signature) return { ok: false, status: 401, error: 'Formato de ticket inválido.' };
+  const secret = resolveTenantHmacSecret();
+  const expectedSig = crypto.createHmac('sha256', secret).update(payloadB64).digest('base64url');
+  const sigBuf = Buffer.from(signature, 'utf8');
+  const expBuf = Buffer.from(expectedSig, 'utf8');
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return { ok: false, status: 401, error: 'Assinatura criptográfica do ticket inválida.' };
+  }
+  const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+  if (!payload || typeof payload !== 'object' || !payload.exp || Date.now() > Number(payload.exp)) {
+    return { ok: false, status: 401, error: 'Ticket expirado ou corrompido.' };
+  }
+  return { ok: true, payload };
+}
+
+// Q4: Cópia segura de arquivo individual do drive pessoal para .studio-assets/<projectId>/<arquivo> no drive da organização
+app.post('/api/vault/copy-to-org', verifyTenantTicket, async (req, res) => {
+  try {
+    if (req.tenant.scopeType !== 'user') {
+      return res.status(403).json({ ok: false, error: 'Ticket de origem deve ser do drive pessoal do usuário.' });
+    }
+    const rawOrgTicket = String(req.headers['x-org-ticket'] || req.body?.orgTicket || '').trim();
+    const orgCheck = verifySignedTenantTicketRaw(rawOrgTicket);
+    if (!orgCheck.ok) {
+      return res.status(orgCheck.status).json({ ok: false, error: `Ticket da organização inválido: ${orgCheck.error}` });
+    }
+    const orgPayload = orgCheck.payload;
+    if (orgPayload.scopeType !== 'org' || String(orgPayload.userId || '').trim() !== req.tenant.userId) {
+      return res.status(403).json({ ok: false, error: 'Chamador não pertence à organização de destino.' });
+    }
+    if (orgPayload.readOnly) {
+      return res.status(403).json({ ok: false, error: 'Ticket da organização em modo somente leitura.' });
+    }
+
+    let cleanOrgSlug = String(orgPayload.orgSlug || req.body?.orgSlug || '').trim().toLowerCase();
+    if (['showdefisica', 'show-de-fisica'].includes(cleanOrgSlug)) cleanOrgSlug = 'show-da-fisica';
+    if (!/^[a-z0-9][a-z0-9_-]{1,62}$/.test(cleanOrgSlug)) {
+      return res.status(400).json({ ok: false, error: 'Slug de organização inválido.' });
+    }
+
+    const rawSourcePath = String(req.body?.sourceRelPath || '').replace(/\\/g, '/').trim();
+    if (!rawSourcePath || rawSourcePath.includes('\0') || rawSourcePath.split('/').some((seg) => seg === '..')) {
+      return res.status(400).json({ ok: false, error: 'Caminho de origem inválido.' });
+    }
+    const cleanSrcRel = normalizeTenantRelPath(rawSourcePath);
+    if (!cleanSrcRel) {
+      return res.status(400).json({ ok: false, error: 'Caminho de origem vazio.' });
+    }
+
+    const reqUsersRootDir = path.join(req.tenant.baseDir, 'users');
+    const reqOrgsRootDir = path.join(req.tenant.baseDir, 'orgs');
+    const personalRoot = resolveSafeChildPath(reqUsersRootDir, req.tenant.userId);
+    const srcFullPath = resolveSafeChildPath(personalRoot, cleanSrcRel);
+    if (srcFullPath === personalRoot || !fs.existsSync(srcFullPath)) {
+      return res.status(404).json({ ok: false, error: 'Arquivo de origem não encontrado no drive pessoal.' });
+    }
+    const srcStat = fs.statSync(srcFullPath);
+    if (!srcStat.isFile()) {
+      return res.status(400).json({ ok: false, error: 'Apenas arquivos individuais podem ser copiados para a organização.' });
+    }
+
+    const safeProjectId = String(req.body?.projectId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
+    if (!safeProjectId) {
+      return res.status(400).json({ ok: false, error: 'projectId inválido.' });
+    }
+    const rawFileName = path.basename(srcFullPath).replace(/[/\\:\0]/g, '_').slice(0, 140) || `asset-${Date.now()}`;
+    const orgRelPath = `.studio-assets/${safeProjectId}/${rawFileName}`;
+    const orgRoot = resolveSafeChildPath(reqOrgsRootDir, cleanOrgSlug);
+    const destFullPath = resolveSafeChildPath(orgRoot, orgRelPath);
+
+    await fs.promises.mkdir(path.dirname(destFullPath), { recursive: true });
+    await fs.promises.copyFile(srcFullPath, destFullPath);
+
+    return res.json({
+      ok: true,
+      orgRelPath,
+      streamUrl: `/api/tenant/stream?path=${encodeURIComponent(orgRelPath)}&scope=org&orgSlug=${encodeURIComponent(cleanOrgSlug)}`,
+    });
+  } catch (err) {
+    return res.status(err.statusCode || 500).json({ ok: false, error: err.message || 'Falha ao copiar arquivo para organização.' });
+  }
+});
+
 app.get('/api/vault/stream', requireAdminSession, async (req, res) => {
   try {
     const relPath = String(req.query.path || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
@@ -9397,35 +9484,86 @@ app.delete('/api/tenant/shortcut', verifyTenantTicket, async (req, res) => {
   }
 });
 
-// 11.5.7. POST /api/tenant/rename — Renomear ou Mover Arquivo/Pasta Dentro da Jaula do Usuário
-app.post('/api/tenant/rename', verifyTenantTicket, async (req, res) => {
+// 11.5.7. POST /api/tenant/rename e POST /api/tenant/move — Renomear ou Mover Arquivo/Pasta Dentro da Jaula do Usuário (idempotente)
+async function handleTenantRenameOrMoveRequest(req, res, actionName = 'rename') {
   try {
     if (req.tenant.readOnly || req.tenant.purpose === 'public_media' || req.tenant.quotaLimitBytes <= 0) {
       return res.status(403).json({ error: 'Sem permissão de escrita.' });
     }
 
-    const oldRel = normalizeTenantRelPath(req.body?.oldPath);
-    const newRel = normalizeTenantRelPath(req.body?.newPath);
+    const rawOld = req.body?.oldPath ?? req.body?.fromPath ?? req.body?.sourcePath ?? '';
+    const rawNew = req.body?.newPath ?? req.body?.toPath ?? req.body?.targetPath ?? '';
+    const oldRel = validateMkdirSegments(rawOld);
+    const newRel = validateMkdirSegments(rawNew);
     if (!oldRel || !newRel) {
       return res.status(400).json({ error: 'Caminhos oldPath e newPath são obrigatórios.' });
     }
     if (DEFAULT_TENANT_SUBFOLDERS.includes(oldRel)) {
-      return res.status(400).json({ error: 'As 4 pastas raiz padrão não podem ser renomeadas.' });
+      return res.status(400).json({ error: 'As 4 pastas raiz padrão não podem ser renomeadas ou movidas.' });
     }
-    if (newRel === oldRel || newRel.startsWith(oldRel + '/')) {
+    if (req.tenant.allowedPrefix) {
+      const prefixNorm = stripAccentsLower(req.tenant.allowedPrefix);
+      const oldNorm = stripAccentsLower(oldRel);
+      const newNorm = stripAccentsLower(newRel);
+      if (
+        (oldNorm !== prefixNorm && !oldNorm.startsWith(`${prefixNorm}/`)) ||
+        (newNorm !== prefixNorm && !newNorm.startsWith(`${prefixNorm}/`))
+      ) {
+        return res.status(403).json({ error: 'Operação fora do prefixo permitido.' });
+      }
+    }
+    if (newRel.startsWith(oldRel + '/')) {
       return res.status(400).json({ error: 'Não é possível mover uma pasta para dentro de si mesma ou de seus subdiretórios.' });
     }
 
     assertFolderPinUnlockedIfRequired(req, oldRel);
     assertFolderPinUnlockedIfRequired(req, newRel);
 
+    if (oldRel === newRel) {
+      const sameFull = req.tenant.resolveSafePath(newRel, { forWrite: false });
+      assertNoSymlinkEscape(req.tenant.userRoot, sameFull);
+      const item = fs.existsSync(sameFull)
+        ? await buildTenantEntryDescriptorAsync(req.tenant.userId, sameFull, newRel, req.tenant.unlockedPinsSet, req.tenant.scopeType)
+        : null;
+      const totalUsedBytes = await req.tenant.getUsedBytes();
+      return res.json({
+        success: true,
+        idempotent: true,
+        action: actionName,
+        old_relative_path: oldRel,
+        item,
+        total_used_bytes: totalUsedBytes,
+      });
+    }
+
     const srcFull = req.tenant.resolveSafePath(oldRel, { forWrite: false });
     const destFull = req.tenant.resolveSafePath(newRel, { forWrite: true });
+    assertNoSymlinkEscape(req.tenant.userRoot, srcFull);
+    assertNoSymlinkEscape(req.tenant.userRoot, destFull);
 
     if (!fs.existsSync(srcFull)) {
+      if (fs.existsSync(destFull)) {
+        const totalUsedBytes = await req.tenant.getUsedBytes();
+        const item = await buildTenantEntryDescriptorAsync(
+          req.tenant.userId,
+          destFull,
+          newRel,
+          req.tenant.unlockedPinsSet,
+          req.tenant.scopeType
+        );
+        return res.json({
+          success: true,
+          idempotent: true,
+          action: actionName,
+          old_relative_path: oldRel,
+          item,
+          total_used_bytes: totalUsedBytes,
+        });
+      }
       return res.status(404).json({ error: 'Item de origem não encontrado.' });
     }
 
+    await fs.promises.mkdir(path.dirname(destFull), { recursive: true });
     const st = await fs.promises.stat(srcFull);
     if (st.isDirectory()) {
       await renameDirectorySafeFAT32(srcFull, destFull);
@@ -9448,7 +9586,7 @@ app.post('/api/tenant/rename', verifyTenantTicket, async (req, res) => {
 
     return res.json({
       success: true,
-      action: 'rename',
+      action: actionName,
       old_relative_path: oldRel,
       item,
       total_used_bytes: totalUsedBytes,
@@ -9456,7 +9594,10 @@ app.post('/api/tenant/rename', verifyTenantTicket, async (req, res) => {
   } catch (err) {
     return res.status(err.statusCode || 500).json({ error: err.message });
   }
-});
+}
+
+app.post('/api/tenant/rename', verifyTenantTicket, (req, res) => handleTenantRenameOrMoveRequest(req, res, 'rename'));
+app.post('/api/tenant/move', verifyTenantTicket, (req, res) => handleTenantRenameOrMoveRequest(req, res, 'move'));
 
 // 11.5.8. CICLO COMPLETO DE LIXEIRA ISOLADA POR USUÁRIO (/users/{userId}/.trash/)
 function getTenantTrashDirAndManifest(userRoot) {

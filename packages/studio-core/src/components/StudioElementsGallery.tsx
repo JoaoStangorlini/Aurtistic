@@ -51,35 +51,24 @@ export function StudioElementsGallery() {
   const activeColor = styleMode === 'idv' ? tokens.primaryColor : '#ffffff';
   const activeSecondary = styleMode === 'idv' ? tokens.secondaryColor : '#FFCC00';
   const quickSwatches = useMemo(() => getOrgQuickSwatches(tokens), [tokens]);
+  const [boardVariant, setBoardVariant] = useState<'blackboard' | 'whiteboard'>('whiteboard');
 
   const whiteboardIdvBorders = useMemo(() => {
-    const showFallback = ['#FF1E56', '#00D4FF', '#00FF66'];
-    const raw = [
-      tokens.tertiaryColor,
-      tokens.primaryColor,
-      ...(Array.isArray(tokens.accents) ? tokens.accents : []),
-      tokens.secondaryColor,
-    ].filter((c): c is string => Boolean(c && /^#[0-9a-f]{6}$/i.test(c)));
-    const unique: string[] = [];
-    for (const c of raw) {
-      const up = c.toUpperCase();
-      if (up !== '#FFFFFF' && up !== '#000000' && !unique.includes(up)) unique.push(up);
-      if (unique.length >= 3) break;
-    }
-    while (unique.length < 3) {
-      unique.push(showFallback[unique.length]);
-    }
-    return unique;
-  }, [tokens]);
+    const idvColors = quickSwatches
+      .map((s) => s.hex)
+      .filter((hex) => hex !== '#FFFFFF' && hex !== '#000000');
+    return idvColors.slice(0, 3);
+  }, [quickSwatches]);
 
-  const handleAddWhiteboardCard = (border: string | string[], label: string) => {
+  const handleAddBoard = (border: string | string[], label: string, variant: 'blackboard' | 'whiteboard' = boardVariant) => {
     const isGrad = Array.isArray(border);
     const layer: StudioShapeLayer = {
       id: `shape-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       type: 'shape',
       name: label,
-      shapeType: 'whiteboard-card',
-      fillColor: '#FFFFFF',
+      shapeType: 'board',
+      boardVariant: variant,
+      fillColor: variant === 'blackboard' ? '#11181C' : '#FAFAFA',
       strokeColor: isGrad ? border[0] : border,
       strokeWidth: 4,
       borderRadius: 24,
@@ -205,25 +194,55 @@ export function StudioElementsGallery() {
       {/* Formas, Cards Lousa Branca, Setas, Instagram & Carrossel */}
       {subTab === 'shapes' && (
       <div className="space-y-3.5">
-        {/* Cards Lousa Branca para Explicações */}
-        <div>
-          <label className="text-[10px] font-bold text-fg-muted uppercase tracking-wider flex items-center justify-between mb-1.5">
-            <span>Cards Lousa Branca (Explicações)</span>
-            <span className="text-[9px] font-semibold text-fg-muted normal-case">2× clique p/ escrever</span>
-          </label>
+        {/* Elemento Quadro (Lousa Escura & Whiteboard) */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <label className="text-[10px] font-bold text-fg-muted uppercase tracking-wider">
+              Quadro (Lousa &amp; Branco)
+            </label>
+            <div className="flex items-center gap-0.5 rounded-lg border border-border-subtle bg-surface p-0.5 text-[9px] font-bold">
+              <button
+                type="button"
+                onClick={() => setBoardVariant('whiteboard')}
+                className={`px-1.5 py-0.5 rounded cursor-pointer ${
+                  boardVariant === 'whiteboard' ? 'bg-[#FFCC00] text-black' : 'text-fg-muted'
+                }`}
+              >
+                Branco
+              </button>
+              <button
+                type="button"
+                onClick={() => setBoardVariant('blackboard')}
+                className={`px-1.5 py-0.5 rounded cursor-pointer ${
+                  boardVariant === 'blackboard' ? 'bg-[#FFCC00] text-black' : 'text-fg-muted'
+                }`}
+              >
+                Ardósia
+              </button>
+            </div>
+          </div>
           <div className="grid grid-cols-4 gap-2 text-[10px] font-bold text-center">
             {whiteboardIdvBorders.map((hex, i) => (
               <button
                 key={hex}
                 type="button"
-                onClick={() => handleAddWhiteboardCard(hex, `Lousa IDV ${i + 1}`)}
-                title={`Card Lousa Branca • Borda ${hex}`}
+                onClick={() => handleAddBoard(hex, `Quadro ${boardVariant === 'blackboard' ? 'Ardósia' : 'Branco'} IDV ${i + 1}`, boardVariant)}
+                title={`Quadro ${boardVariant === 'blackboard' ? 'Ardósia' : 'Branco'} • Borda ${hex}`}
                 className="p-2 rounded-xl bg-surface-hover/60 border border-border-subtle hover:border-[#FFCC00] hover:bg-surface-hover transition-all flex flex-col items-center gap-1.5 cursor-pointer shadow-xs"
               >
                 <svg className="w-7 h-7" viewBox="0 0 28 28">
-                  <rect x="3" y="5" width="22" height="18" rx="4" fill="#FFFFFF" stroke={hex} strokeWidth="2.5" />
-                  <line x1="7" y1="11" x2="18" y2="11" stroke="#334155" strokeWidth="1.6" strokeLinecap="round" />
-                  <line x1="7" y1="15.5" x2="21" y2="15.5" stroke="#94A3B8" strokeWidth="1.4" strokeLinecap="round" />
+                  <rect
+                    x="3"
+                    y="5"
+                    width="22"
+                    height="18"
+                    rx="4"
+                    fill={boardVariant === 'blackboard' ? '#11181C' : '#FAFAFA'}
+                    stroke={hex}
+                    strokeWidth="2.5"
+                  />
+                  <line x1="7" y1="11" x2="18" y2="11" stroke={boardVariant === 'blackboard' ? '#E2E8F0' : '#334155'} strokeWidth="1.6" strokeLinecap="round" />
+                  <line x1="7" y1="15.5" x2="21" y2="15.5" stroke={boardVariant === 'blackboard' ? '#94A3B8' : '#94A3B8'} strokeWidth="1.4" strokeLinecap="round" />
                 </svg>
                 <span className="truncate">IDV {i + 1}</span>
               </button>
@@ -231,8 +250,8 @@ export function StudioElementsGallery() {
 
             <button
               type="button"
-              onClick={() => handleAddWhiteboardCard(['#FF1E56', '#00D4FF', '#00FF66'], 'Lousa Degradê Show')}
-              title="Card Lousa Branca • Degradê Vermelho → Azul → Verde"
+              onClick={() => handleAddBoard(['#FF1E56', '#00D4FF', '#00FF66'], `Quadro ${boardVariant === 'blackboard' ? 'Ardósia' : 'Branco'} Degradê`, boardVariant)}
+              title="Quadro • Degradê Vermelho → Azul → Verde"
               className="p-2 rounded-xl bg-surface-hover/60 border border-border-subtle hover:border-[#FFCC00] hover:bg-surface-hover transition-all flex flex-col items-center gap-1.5 cursor-pointer shadow-xs"
             >
               <svg className="w-7 h-7" viewBox="0 0 28 28">
@@ -243,8 +262,17 @@ export function StudioElementsGallery() {
                     <stop offset="100%" stopColor="#00FF66" />
                   </linearGradient>
                 </defs>
-                <rect x="3" y="5" width="22" height="18" rx="4" fill="#FFFFFF" stroke="url(#lousa-show-grad)" strokeWidth="2.6" />
-                <line x1="7" y1="11" x2="18" y2="11" stroke="#0F172A" strokeWidth="1.6" strokeLinecap="round" />
+                <rect
+                  x="3"
+                  y="5"
+                  width="22"
+                  height="18"
+                  rx="4"
+                  fill={boardVariant === 'blackboard' ? '#11181C' : '#FAFAFA'}
+                  stroke="url(#lousa-show-grad)"
+                  strokeWidth="2.6"
+                />
+                <line x1="7" y1="11" x2="18" y2="11" stroke={boardVariant === 'blackboard' ? '#E2E8F0' : '#0F172A'} strokeWidth="1.6" strokeLinecap="round" />
                 <line x1="7" y1="15.5" x2="21" y2="15.5" stroke="#64748B" strokeWidth="1.4" strokeLinecap="round" />
               </svg>
               <span className="truncate">Degradê</span>
@@ -809,9 +837,9 @@ export function StudioElementsGallery() {
           )}
 
           {/* Raio da Borda e Opacidade */}
-          {['rectangle', 'whiteboard-card', 'callout', 'speech-bubble'].includes(selectedShape.shapeType) && (() => {
+          {['rectangle', 'whiteboard-card', 'board', 'callout', 'speech-bubble'].includes(selectedShape.shapeType) && (() => {
             const maxR = Math.max(16, Math.round(Math.min(selectedShape.width * 1080, selectedShape.height * 1080) / 2));
-            const curR = Math.round(selectedShape.borderRadius ?? (selectedShape.shapeType === 'whiteboard-card' ? 24 : 0));
+            const curR = Math.round(selectedShape.borderRadius ?? (selectedShape.shapeType === 'whiteboard-card' || selectedShape.shapeType === 'board' ? 24 : 0));
             return (
               <div className="p-2.5 rounded-xl bg-surface-hover/40 border border-border-subtle space-y-2">
                 <div className="flex items-center justify-between gap-2">
@@ -901,6 +929,17 @@ export function StudioElementsGallery() {
                   style={{ backgroundColor: s.hex }}
                 />
               ))}
+              <label
+                title="Seletor livre"
+                className="w-5 h-5 rounded-md border border-border-subtle bg-surface flex items-center justify-center cursor-pointer overflow-hidden"
+              >
+                <input
+                  type="color"
+                  value={selectedShape.fillColor || '#ffffff'}
+                  onChange={(e) => updateLayer(selectedShape.id, { fillColor: e.target.value })}
+                  className="w-6 h-6 border-0 p-0 cursor-pointer bg-transparent"
+                />
+              </label>
             </div>
           </div>
 

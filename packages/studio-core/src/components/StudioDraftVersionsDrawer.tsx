@@ -179,7 +179,7 @@ export function StudioDraftVersionsDrawer({
   const buildCurrentSnapshotDraft = (label?: string): StudioDraft => ({
     id: effectiveProjectId,
     draftId: effectiveProjectId,
-    slotIndex: (activeDraftSlot || 1) as 1 | 2 | 3,
+    slotIndex: activeDraftSlot || 1,
     editorType: effectiveEditorType,
     scope: scope === 'personal' ? 'personal' : 'org',
     scopeKey,

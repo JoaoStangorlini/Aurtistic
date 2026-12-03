@@ -18,7 +18,7 @@ run_step() {
 }
 
 run_step "TSC" npx tsc --noEmit
-run_step "ESLINT" npx eslint src/app src/components --quiet
+run_step "ESLINT" npx eslint --cache --quiet packages/studio-core/src src/app src/components src/lib
 run_step "SERVER_SYNTAX" node --check servidor/server.js
 
 if [ "$1" == "--full" ]; then

@@ -1174,6 +1174,15 @@ a[href] {
   transform: translateZ(0);
 }
 
+/* Utilitário para ocultar barra de rolagem preservando scroll horizontal/vertical */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 /* SegmentedPillSwitch indicator */
 .pill-indicator {
   will-change: transform;
