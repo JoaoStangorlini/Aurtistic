@@ -14,6 +14,8 @@ interface SyncItemPayload {
   sizeBytes?: number;
   isDirectory?: boolean;
   hasPin?: boolean;
+  isTempTaskAttachment?: boolean;
+  expiresAt?: string | null;
   exifData?: Record<string, unknown>;
 }
 
@@ -163,6 +165,20 @@ export async function POST(req: Request) {
         ? body.sha256.trim().toLowerCase()
         : null;
 
+    const isTempPersonalAttachment =
+      !resolvedOrgId &&
+      cleanRel.startsWith(`.workspace-attachments/${userId}/`) &&
+      body.item?.isTempTaskAttachment === true;
+    const resolvedTempExpiresAt = (() => {
+      if (!isTempPersonalAttachment) return null;
+      const rawExp = body.item?.expiresAt;
+      if (typeof rawExp === 'string' && rawExp.trim()) {
+        const parsed = new Date(rawExp);
+        if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
+      }
+      return new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+    })();
+
     // Registro já existente: UPDATE apenas das colunas de arquivo para não sobrescrever edições simultâneas de metadados no site
     if (existing?.id) {
       const updatePayload: Record<string, unknown> = {
@@ -171,6 +187,9 @@ export async function POST(req: Request) {
         size_bytes: sizeBytes,
         is_directory: isDirectory,
         has_pin: hasPin,
+        ...(isTempPersonalAttachment
+          ? { is_temp_task_attachment: true, expires_at: resolvedTempExpiresAt }
+          : {}),
       };
       if (cleanSha) {
         const existingExif =
@@ -218,6 +237,9 @@ export async function POST(req: Request) {
       has_pin: hasPin,
       linked_task_ids: [],
       linked_task_id: null,
+      ...(isTempPersonalAttachment
+        ? { is_temp_task_attachment: true, expires_at: resolvedTempExpiresAt }
+        : {}),
       show_in_portfolio: isPortfolioItem,
       show_in_curriculum: false,
       visibility: isPortfolioItem ? 'public' : 'private',

@@ -480,7 +480,8 @@ export async function exportVectorSceneToPdf(
   scene: StudioVectorScene,
   options?: VectorExportOptions & { brandOrgSlug?: string }
 ): Promise<Blob> {
-  const { jsPDF } = await import('jspdf');
+  const jspdfMod = await import('jspdf');
+  const jsPDF = jspdfMod.jsPDF ?? (jspdfMod as unknown as { default: typeof jspdfMod.jsPDF }).default;
   const { x: pxPerMmX, y: pxPerMmY } = getPxPerMm(scene);
   const widthMm = scene.widthMm ?? scene.width / pxPerMmX;
   const heightMm = scene.heightMm ?? scene.height / pxPerMmY;

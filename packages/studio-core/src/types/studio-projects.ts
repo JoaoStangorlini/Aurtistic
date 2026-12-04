@@ -27,7 +27,7 @@ export type StudioProjectType =
 
 export type ProjectVisibility = 'org' | 'subteam' | 'admin_only';
 export type StudioHubChannel = 'fluxo' | 'arte' | 'logs';
-export type StudioDocumentKind = 'proposta' | 'roteiro' | 'legenda' | 'notas';
+export type StudioDocumentKind = 'proposta' | 'roteiro' | 'legenda' | 'notas' | 'script_av';
 export type StudioBranchStatus = 'open' | 'merged' | 'archived' | 'deleted';
 export type StudioCommitApprovalStatus = 'auto_accepted' | 'pending_review' | 'approved' | 'rejected';
 export type StudioCommentAnchorType =
@@ -56,6 +56,21 @@ export type StudioApprovalDecision = 'approved' | 'changes_requested' | 'rejecte
 export interface StudioProjectCanvasPayload {
   slides: StudioSlide[];
   updatedAt?: string;
+}
+
+export interface StudioProjectSummaryBlocksConfig {
+  description: boolean;
+  objectives: boolean;
+  methodology: boolean;
+  targetAudience: boolean;
+  tags: boolean;
+  stats: boolean;
+  qrCode: boolean;
+}
+
+export interface StudioProjectSummaryConfig {
+  visibleBlocks: StudioProjectSummaryBlocksConfig;
+  customHeadline?: string | null;
 }
 
 export interface StudioProject {
@@ -101,6 +116,7 @@ export interface StudioProject {
   folder_id?: string | null;
   vault_relative_path?: string | null;
   vault_sync_status?: 'synced' | 'pending' | 'error' | null;
+  summary_config?: StudioProjectSummaryConfig | null;
   created_at: string;
   updated_at: string;
 }
@@ -114,6 +130,7 @@ export interface StudioProjectFolder {
   dimensao?: string | null;
   vault_relative_path?: string | null;
   vault_sync_status?: 'synced' | 'pending' | 'error' | null;
+  summary_config?: StudioProjectSummaryConfig | null;
   created_at: string;
   updated_at: string;
 }
@@ -302,4 +319,79 @@ export interface StudioDraftFeedbackItem {
   body_markdown: string;
   read_at?: string | null;
   created_at: string;
+}
+
+export type StudioSharePermissionLevel = 'read' | 'comment' | 'write';
+
+export type StudioSharePart = 'summary' | 'script' | 'script_av' | 'canvas' | 'video';
+
+export interface StudioProjectShare {
+  id: string;
+  project_id: string;
+  organization_id?: string | null;
+  token: string;
+  label?: string | null;
+  permission_level: StudioSharePermissionLevel;
+  allowed_parts: StudioSharePart[];
+  allow_guest_comments?: boolean;
+  expires_at?: string | null;
+  revoked_at?: string | null;
+  created_by?: string | null;
+  creator_name?: string | null;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface CreateStudioProjectShareInput {
+  projectId: string;
+  label?: string | null;
+  permissionLevel: StudioSharePermissionLevel;
+  allowedParts: StudioSharePart[];
+  allowGuestComments?: boolean;
+  expiresAt?: string | null;
+}
+
+export interface StudioPublicShareDocument extends StudioProjectDocument {
+  main_branch?: {
+    id: string;
+    branch_name: string;
+    current_content: string;
+    current_version: number;
+    head_commit_id?: string | null;
+    updated_at: string;
+  } | null;
+}
+
+export interface StudioPublicShareGuestBranch {
+  id: string;
+  document_id: string;
+  project_id: string;
+  branch_name: string;
+  current_content: string;
+  current_version: number;
+  head_commit_id?: string | null;
+  status: string;
+  updated_at: string;
+}
+
+export interface StudioPublicSharePayload {
+  ok: boolean;
+  error?: string;
+  is_authenticated?: boolean;
+  share?: StudioProjectShare;
+  project?: StudioProject;
+  organizationName?: string | null;
+  organizationSlug?: string | null;
+  documents?: StudioPublicShareDocument[];
+  branches?: StudioDocumentBranch[];
+  guest_branches?: StudioPublicShareGuestBranch[];
+  comments?: StudioProjectComment[];
+  brandColors?: {
+    backgroundHex: string;
+    surfaceHex: string;
+    primaryHex: string;
+    secondaryHex: string;
+    textHex: string;
+    mutedHex: string;
+  };
 }

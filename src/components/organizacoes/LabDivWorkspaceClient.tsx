@@ -28,6 +28,7 @@ import { OrgBenchStockPanel } from './OrgBastidoresModules';
 import { OrganizationPostStudio } from '@aurtistic/studio-core';
 import { AurtisticStudioAdapterProvider } from '@/lib/studio/aurtistic-studio-adapter';
 import { TasksView } from '@/components/dashboard/TasksView';
+import { NotebooksWorkspace } from '@/components/notebooks/NotebooksWorkspace';
 import {
   createOrganizationMeetingAction,
   getOrganizationDetailsAction,
@@ -141,10 +142,13 @@ export function LabDivWorkspaceClient({
   const [studioStage, setStudioStage] = useState<'launcher' | 'project' | 'editor' | 'publish'>('launcher');
   const searchParams = useSearchParams();
   const queryView = searchParams?.get('view');
+  const queryNotebookId = searchParams?.get('notebookId') ?? null;
+  const queryEntryId = searchParams?.get('entryId') ?? null;
   const userSwitchedRef = React.useRef(false);
   const isStudioQueryView = queryView === 'studio' || queryView === 'designer';
-  const [activeMacroView, setActiveMacroView] = useState<'organizacoes' | 'studio'>(
-    isStudioQueryView ? 'studio' : initialView
+  const isCadernosQueryView = queryView === 'cadernos';
+  const [activeMacroView, setActiveMacroView] = useState<'organizacoes' | 'studio' | 'cadernos'>(
+    isCadernosQueryView ? 'cadernos' : isStudioQueryView ? 'studio' : initialView
   );
   const [studioVisited, setStudioVisited] = useState(
     isStudioQueryView || initialView === 'studio'
@@ -172,15 +176,19 @@ export function LabDivWorkspaceClient({
     return () => setIsStudioActive(false);
   }, [isStudioEditorFull, setIsStudioActive]);
 
-  // Sincronização reativa da aba Studio vs Equipe quando initialView ou query param ?view mudar
+  // Sincronização reativa da aba Studio vs Equipe vs Cadernos quando initialView ou query param ?view mudar
   useEffect(() => {
     if (userSwitchedRef.current) return;
-    const target = isStudioQueryView ? 'studio' : (initialView || 'organizacoes');
+    const target = isCadernosQueryView
+      ? 'cadernos'
+      : isStudioQueryView
+        ? 'studio'
+        : (initialView || 'organizacoes');
     setActiveMacroView(target);
     if (target === 'studio') {
       setStudioVisited(true);
     }
-  }, [initialView, isStudioQueryView]);
+  }, [initialView, isStudioQueryView, isCadernosQueryView]);
   const [showInlineVault, setShowInlineVault] = useState(true);
   const [isPlaybooksOpen, setIsPlaybooksOpen] = useState(false);
   const [activeMeetingForLive, setActiveMeetingForLive] = useState<OrganizationMeeting | null>(null);
@@ -205,7 +213,7 @@ export function LabDivWorkspaceClient({
     });
   };
 
-  const selectMacroView = (view: 'organizacoes' | 'studio') => {
+  const selectMacroView = (view: 'organizacoes' | 'studio' | 'cadernos') => {
     userSwitchedRef.current = true;
     if (view === 'studio') setStudioVisited(true);
     startSwitchTransition(() => {
@@ -219,9 +227,15 @@ export function LabDivWorkspaceClient({
           url.searchParams.set('scope', 'personal');
           url.searchParams.delete('org');
         }
+      } else if (view === 'cadernos') {
+        url.searchParams.set('view', 'cadernos');
+        url.searchParams.delete('scope');
+        if (currentOrg.slug) url.searchParams.set('org', currentOrg.slug);
       } else {
         url.searchParams.delete('view');
         url.searchParams.delete('scope');
+        url.searchParams.delete('notebookId');
+        url.searchParams.delete('entryId');
         if (currentOrg.slug) url.searchParams.set('org', currentOrg.slug);
       }
       window.history.replaceState(null, '', url.toString());
@@ -406,6 +420,20 @@ export function LabDivWorkspaceClient({
               <span className="material-symbols-outlined text-[16px]">palette</span>
               <span>Designer</span>
             </button>
+            {!personalOnly && (
+            <button
+              type="button"
+              onClick={() => selectMacroView('cadernos')}
+              className={`flex items-center gap-2 px-4 py-1.5 rounded-xl text-xs transition-all duration-200 active:scale-95 cursor-pointer ${
+                activeMacroView === 'cadernos'
+                  ? 'font-black bg-[#FFCC00] text-[#121212] shadow-sm'
+                  : 'font-bold text-fg-secondary hover:text-fg'
+              }`}
+            >
+              <span className="material-symbols-outlined text-[16px]">menu_book</span>
+              <span>Cadernos</span>
+            </button>
+            )}
           </div>
         </div>
       )}
@@ -557,7 +585,17 @@ export function LabDivWorkspaceClient({
       </div>
       )}
 
-      {activeMacroView === 'studio' ? (
+      {activeMacroView === 'cadernos' ? (
+        <NotebooksWorkspace
+          key={`cadernos-${currentOrg.id}`}
+          initialOrganizationId={currentOrg.id}
+          initialNotebookId={queryNotebookId}
+          initialEntryId={queryEntryId}
+          allowScopeSwitch={false}
+          dimensions={columns.find((c) => c.key === 'dimensao')?.options || []}
+          currentUserId={currentUserId}
+        />
+      ) : activeMacroView === 'studio' ? (
         <AurtisticStudioAdapterProvider
           key={isPersonalStudio ? 'personal' : currentOrg?.id}
           orgSlug={isPersonalStudio ? 'personal' : currentOrg.slug}

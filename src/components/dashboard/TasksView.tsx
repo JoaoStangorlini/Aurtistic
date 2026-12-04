@@ -2,6 +2,7 @@
 'use client';
 
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import Link from 'next/link';
 import { Task, TaskColumn, AgendaEvent, UserFileIndexRow } from '@/types';
 import type { StudioProjectType } from '@/types/studio-projects';
 import { useAurtisticMedia } from '@/components/media/AurtisticMediaContext';
@@ -27,6 +28,14 @@ import { BulkEditModal } from './BulkEditModal';
 import { OptionsEditorModal } from './OptionsEditorModal';
 import TaskCalendar from './TaskCalendar';
 import { useSearchParams, usePathname } from 'next/navigation';
+
+const FinanceSummaryCard = React.lazy(() => import('@/components/finance/FinanceSummaryCard'));
+import {
+  mergeDimensionsWithOrganizations,
+  extractDimensionOptionsFromColumns,
+  type MergedDimensionOption,
+} from '@/lib/dimensions-helper';
+import { sortSelectorOptionsByUsage } from '@/lib/selector-usage-sort';
 import { createClient } from '@/utils/supabase/client';
 import {
   updateTaskOrders,
@@ -38,7 +47,18 @@ import {
   createProjectFromTaskAction,
   type AssignableStudioProject,
 } from '@/app/(dashboard)/actions';
-import { saveTask, deleteMultipleTasks, updateMultipleTasks, toggleSubtaskCompletion } from '@/lib/offlineActions';
+import { saveTask, deleteTask, deleteMultipleTasks, updateMultipleTasks, toggleSubtaskCompletion } from '@/lib/offlineActions';
+import {
+  buildTaskTree,
+  countTaskDescendants,
+  getSubtaskCompletionStats,
+  canAddChildAtDepth,
+  reorderSiblings,
+  type TaskTreeNodeData,
+} from '@/lib/task-tree-utils';
+import { useTaskAccordion } from '@/components/tarefas/useTaskAccordion';
+import { TaskTreeNode } from '@/components/tarefas/TaskTreeNode';
+import { TaskDeleteCascadeModal } from '@/components/tarefas/TaskDeleteCascadeModal';
 import { TaskDelegationBadges } from './TaskDelegationBadges';
 import { Preferences } from '@capacitor/preferences';
 import { Capacitor, registerPlugin } from '@capacitor/core';
@@ -164,7 +184,11 @@ export function TasksView({
   };
   const searchInputRef = useRef<HTMLInputElement>(null);
   const enableSubtasks = advancedSettings.enable_subtasks !== false;
+  const enableMultilevel = advancedSettings.enable_multilevel_subtasks !== false;
+  const subtaskProgressMode: 'recursive' | 'direct' =
+    advancedSettings.subtask_progress_mode === 'direct' ? 'direct' : 'recursive';
   const enableAdminFilters = advancedSettings.enable_admin_filters !== false;
+  const sortSelectorsByUsage = advancedSettings?.sort_selectors_by_usage !== false;
 
   const searchParams = useSearchParams();
   const globalQuery = searchParams.get('q') || '';
@@ -206,9 +230,12 @@ export function TasksView({
 
   const getColColor = (key: string, val: string | null | undefined) => {
     const col = columns.find(c => c.key === key);
-    if (!col || !col.options) return undefined;
-    const opt = col.options.find(o => o.value === (val || ''));
-    return opt?.color;
+    const opt = col?.options?.find(o => o.value === (val || ''));
+    if (opt?.color) return opt.color;
+    if (key === 'dimensao' && val) {
+      return mergedDimensionByKey.get(val.trim().toLowerCase())?.primary_color;
+    }
+    return undefined;
   };
 
   const [viewMode, setViewMode] = useState<'list' | 'weekly' | 'monthly' | 'org_management'>(advancedSettings.default_view_mode || 'list');
@@ -674,6 +701,13 @@ export function TasksView({
   const [inlineSubtaskTitle, setInlineSubtaskTitle] = useState('');
   const inlineSubtaskInputRef = useRef<HTMLInputElement>(null);
 
+  const accordion = useTaskAccordion();
+  const [deleteCascadeTarget, setDeleteCascadeTarget] = useState<{
+    task: Task;
+    descendantCount: number;
+  } | null>(null);
+  const [isDeletingCascade, setIsDeletingCascade] = useState(false);
+
   const [projectModalTask, setProjectModalTask] = useState<Task | null>(null);
   const [assignableProjects, setAssignableProjects] = useState<AssignableStudioProject[]>([]);
   const [loadingProjects, setLoadingProjects] = useState(false);
@@ -741,6 +775,12 @@ export function TasksView({
       next.delete(parentId);
       return next;
     });
+    if (
+      accordion.activeRootMenu?.taskId !== parentId ||
+      accordion.activeRootMenu?.menu !== 'subtasks'
+    ) {
+      accordion.toggleRootMenu(parentId, 'subtasks');
+    }
     setInlineSubtaskParentId(parentId);
     setInlineSubtaskTitle('');
     setTimeout(() => inlineSubtaskInputRef.current?.focus(), 20);
@@ -776,6 +816,7 @@ export function TasksView({
       is_personal: parentTask.is_personal ?? undefined,
     };
 
+    const prevTasks = localTasks;
     setLocalTasks(prev => [...prev, newSubtask]);
     setInlineSubtaskTitle('');
     setTimeout(() => inlineSubtaskInputRef.current?.focus(), 10);
@@ -783,7 +824,9 @@ export function TasksView({
     try {
       await saveTask(newSubtask);
     } catch (err) {
-      console.error('Erro ao criar subtarefa rápida:', err);
+      setLocalTasks(prevTasks);
+      const msg = err instanceof Error ? err.message : String(err);
+      alert('Erro ao criar subtarefa rápida: ' + msg);
     }
   };
 
@@ -1166,14 +1209,17 @@ export function TasksView({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isModalOpen, isEventModalOpen, isBulkEditModalOpen, isImportModalOpen, selectedTasks, localTasks, advancedSettings]);
 
-  const handleEdit = (task: Task) => {
+  const localTasksRef = useRef(localTasks);
+  localTasksRef.current = localTasks;
+
+  const handleEdit = useCallback((task: Task) => {
     // Inject subtasks if this is a parent task
-    const subtasks = localTasks
+    const subtasks = localTasksRef.current
       .filter(t => t.parent_id === task.id)
       .sort((a, b) => (a.ordem_manual || 0) - (b.ordem_manual || 0));
     setTaskToEdit({ ...task, subtasks } as any);
     setIsModalOpen(true);
-  };
+  }, []);
 
   const handleDragStart = (e: React.DragEvent, taskId: string) => {
     if (sortBy !== 'manual') {
@@ -1418,8 +1464,9 @@ export function TasksView({
     const statusCol = columns.find(c => c.key === 'status');
     const predefined = statusCol ? statusCol.options.map(o => o.value) : ['rascunho', 'não iniciada', 'em progresso', 'falta testar', 'completa', 'descartada'];
     const fromTasks = localTasks.map(t => t.status).filter(Boolean) as string[];
-    return Array.from(new Set([...predefined, 'rascunho', ...fromTasks]));
-  }, [localTasks, columns]);
+    const list = Array.from(new Set([...predefined, 'rascunho', ...fromTasks]));
+    return sortSelectorOptionsByUsage(list, localTasks, 'status', sortSelectorsByUsage);
+  }, [localTasks, columns, sortSelectorsByUsage]);
 
   const uniqueCategories = useMemo(() => {
     const isJoao = userId === 'f2f1e6c9-a178-433f-9d87-37d6ce7ec94e';
@@ -1477,15 +1524,26 @@ export function TasksView({
     return Array.from(new Set([...predefined, ...fromTasks])).sort();
   }, [localTasks, columns, userId, resolveResponsavelLabel]);
 
+  const mergedDimensions = useMemo(() => {
+    const isJoao = userId === 'f2f1e6c9-a178-433f-9d87-37d6ce7ec94e';
+    const colOpts = isJoao
+      ? extractDimensionOptionsFromColumns(columns)
+      : ['Pessoal', 'Trabalho', 'Estudos', 'Saúde'];
+    const fallbackOpts = colOpts.length > 0 ? colOpts : ['Pessoal', 'Trabalho', 'Estudos', 'Saúde'];
+    return mergeDimensionsWithOrganizations(fallbackOpts, organizations);
+  }, [columns, organizations, userId]);
+
+  const mergedDimensionByKey = useMemo(() => {
+    const map = new Map<string, MergedDimensionOption>();
+    for (const item of mergedDimensions) {
+      map.set(item.label.trim().toLowerCase(), item);
+    }
+    return map;
+  }, [mergedDimensions]);
+
   const uniqueDimensions = useMemo(() => {
     const isJoao = userId === 'f2f1e6c9-a178-433f-9d87-37d6ce7ec94e';
-    const dimCol = columns.find(c => c.key === 'dimensao');
-    let predefined = dimCol ? dimCol.options.map(o => o.value) : ['Pessoal', 'Trabalho', 'Estudos', 'Saúde'];
-
-    // For non-Stangorlini users, ignore the database options since they are polluted with Stangorlini's tags
-    if (!isJoao) {
-      predefined = ['Pessoal', 'Trabalho', 'Estudos', 'Saúde'];
-    }
+    const predefined = mergedDimensions.map(d => d.label);
 
     const fromTasks = localTasks.map(t => t.dimensao).filter(Boolean) as string[];
     const fromEvents = localEvents.map(e => e.dimensao).filter(Boolean) as string[];
@@ -1498,8 +1556,22 @@ export function TasksView({
       dims = dims.filter(d => !['HUB', 'cin', 'stangorlini.web', 'tatuagens'].includes(d));
     }
 
-    return dims.sort();
-  }, [localTasks, columns, isPersonalScope, userId]);
+    return sortSelectorOptionsByUsage(dims.sort(), localTasks, 'dimensao', sortSelectorsByUsage);
+  }, [localTasks, localEvents, mergedDimensions, isPersonalScope, userId, sortSelectorsByUsage]);
+
+  const getTaskProjectHref = useCallback(
+    (task: Task): string | null => {
+      if (!task.project_id) return null;
+      if (task.organization_id) {
+        const org = organizations.find((o) => o.id === task.organization_id);
+        if (org?.slug) {
+          return `/labdiv?org=${encodeURIComponent(org.slug)}&projectId=${encodeURIComponent(task.project_id)}`;
+        }
+      }
+      return `/studio?projectId=${encodeURIComponent(task.project_id)}`;
+    },
+    [organizations]
+  );
 
   const toggleFilter = (list: string[], setList: (l: string[]) => void, value: string) => {
     if (list.includes(value)) {
@@ -1687,7 +1759,7 @@ export function TasksView({
   })();
 
   // Process Tasks: Filter and Sort
-  const processedTasks = (() => {
+  const processedData = (() => {
     // 0. Sanitização de auto-referência e detecção de ciclos na árvore de tarefas
     const taskMap = new Map<string, Task>();
     localTasks.forEach(t => taskMap.set(t.id, t));
@@ -1813,9 +1885,20 @@ export function TasksView({
       }
     }
 
-    // Keep only children whose parents survived the filtering
-    const survivingParentIds = new Set(tasks.filter(t => !t.parent_id).map(t => t.id));
-    tasks = tasks.filter(t => !t.parent_id || survivingParentIds.has(t.parent_id));
+    // Keep only children/descendants whose root parent survived the filtering (up to 5 levels)
+    const taskByIdForFilter = new Map(tasks.map(t => [t.id, t]));
+    const hasSurvivingRoot = (task: Task): boolean => {
+      const visited = new Set<string>();
+      let curr: Task | undefined = task;
+      while (curr) {
+        if (!curr.parent_id) return true;
+        if (visited.has(curr.id)) return true;
+        visited.add(curr.id);
+        curr = taskByIdForFilter.get(curr.parent_id);
+      }
+      return false;
+    };
+    tasks = tasks.filter(hasSurvivingRoot);
 
     const getColIndex = (key: string, val: string | null | undefined) => {
       const col = columns.find(c => c.key === key);
@@ -1907,8 +1990,324 @@ export function TasksView({
       }
     }
 
-    return interleaved;
+    return {
+      processedTasks: interleaved,
+      sortedRootTasks: parentTasks,
+      filteredTasksList: tasks,
+    };
   })();
+
+  const processedTasks = processedData.processedTasks;
+  const sortedRootTasks = processedData.sortedRootTasks;
+  const filteredTasksList = processedData.filteredTasksList;
+
+  const { taskTreeRoots, taskTreeNodeMap } = useMemo(() => {
+    const roots = buildTaskTree(filteredTasksList, sortedRootTasks);
+    const map = new Map<string, TaskTreeNodeData>();
+    const walk = (nodes: TaskTreeNodeData[]) => {
+      for (const n of nodes) {
+        map.set(n.task.id, n);
+        if (n.children.length > 0) walk(n.children);
+      }
+    };
+    walk(roots);
+    return { taskTreeRoots: roots, taskTreeNodeMap: map };
+  }, [filteredTasksList, sortedRootTasks]);
+
+  const taskTreeNodeMapRef = useRef(taskTreeNodeMap);
+  taskTreeNodeMapRef.current = taskTreeNodeMap;
+  const accordionRef = useRef(accordion);
+  accordionRef.current = accordion;
+  const advancedSettingsRef = useRef(advancedSettings);
+  advancedSettingsRef.current = advancedSettings;
+  const enableMultilevelRef = useRef(enableMultilevel);
+  enableMultilevelRef.current = enableMultilevel;
+  const userIdRef = useRef(userId);
+  userIdRef.current = userId;
+
+  const handleTreeToggleComplete = useCallback(async (task: Task, completed: boolean) => {
+    const prevTasks = localTasksRef.current;
+    const primary = (advancedSettingsRef.current?.completion_statuses?.[0] || 'completa') as string;
+    const nextStatus = completed ? primary : 'não iniciada';
+    const nextConcluidaEm = completed ? new Date().toISOString() : null;
+
+    setLocalTasks((curr) =>
+      curr.map((t) =>
+        t.id === task.id
+          ? { ...t, status: nextStatus, concluida_em: nextConcluidaEm }
+          : t,
+      ),
+    );
+
+    try {
+      await saveTask({ ...task, status: nextStatus, concluida_em: nextConcluidaEm });
+    } catch (err) {
+      setLocalTasks(prevTasks);
+      alert('Erro ao atualizar subtarefa: ' + String(err));
+    }
+  }, []);
+
+  const handleTreeReorderSiblings = useCallback(async (
+    siblings: Task[],
+    sourceId: string,
+    targetIdOrDirection: string | 'up' | 'down',
+  ) => {
+    const updates = reorderSiblings(siblings, sourceId, targetIdOrDirection);
+    if (updates.length === 0) return;
+
+    const orderMap = new Map(updates.map((u) => [u.id, u.ordem_manual]));
+    const prevTasks = localTasksRef.current;
+    setLocalTasks((curr) =>
+      curr.map((t) =>
+        orderMap.has(t.id) ? { ...t, ordem_manual: orderMap.get(t.id)! } : t,
+      ),
+    );
+
+    try {
+      await updateTaskOrders(updates);
+    } catch (err) {
+      setLocalTasks(prevTasks);
+      alert('Erro ao reordenar subtarefas: ' + String(err));
+    }
+  }, []);
+
+  const handleTreeCreateChild = useCallback(async (parentTask: Task, title: string) => {
+    const cleanTitle = title.trim();
+    if (!cleanTitle) return;
+
+    const parentNode = taskTreeNodeMapRef.current.get(parentTask.id);
+    const parentDepth = parentNode?.depth ?? 1;
+    if (!canAddChildAtDepth(parentDepth, enableMultilevelRef.current)) {
+      alert('Limite máximo de profundidade de subtarefas atingido.');
+      return;
+    }
+
+    const currentTasks = localTasksRef.current;
+    const taskById = new Map(currentTasks.map((t) => [t.id, t]));
+    const ancestorIdsReversed: string[] = [];
+    let currParentId = parentTask.parent_id ?? null;
+    const visited = new Set<string>([parentTask.id]);
+    let rootId = parentTask.id;
+
+    while (currParentId && !visited.has(currParentId)) {
+      visited.add(currParentId);
+      ancestorIdsReversed.push(currParentId);
+      rootId = currParentId;
+      const ancestor = taskById.get(currParentId);
+      currParentId = ancestor?.parent_id ?? null;
+    }
+    const ancestorIds = ancestorIdsReversed.reverse();
+
+    const existingChildren = currentTasks.filter((t) => t.parent_id === parentTask.id);
+    const maxOrder = existingChildren.reduce(
+      (max, t) => Math.max(max, t.ordem_manual ?? 0),
+      -1,
+    );
+
+    const inheritAttrs = advancedSettingsRef.current?.inherit_parent_attributes !== false;
+    const newSubtask: Task = {
+      id: crypto.randomUUID(),
+      created_at: new Date().toISOString(),
+      nome: cleanTitle,
+      status: 'rascunho',
+      prioridade: inheritAttrs ? parentTask.prioridade || 'Baixa' : 'Baixa',
+      categoria: inheritAttrs ? parentTask.categoria || 'Programar' : 'Programar',
+      responsavel: inheritAttrs ? parentTask.responsavel || null : null,
+      inicio: null,
+      prazo: inheritAttrs ? parentTask.prazo || null : null,
+      descricao: null,
+      frequencia: null,
+      dimensao: inheritAttrs ? parentTask.dimensao || null : null,
+      concluida_em: null,
+      user_id: userIdRef.current || parentTask.user_id,
+      ordem_manual: maxOrder + 1,
+      is_favorite: false,
+      parent_id: parentTask.id,
+      project_id: parentTask.project_id ?? null,
+      organization_id: parentTask.organization_id ?? null,
+      is_personal: parentTask.is_personal ?? undefined,
+    };
+
+    const prevTasks = currentTasks;
+    setLocalTasks((prev) => [...prev, newSubtask]);
+
+    const acc = accordionRef.current;
+    if (
+      acc.activeRootMenu?.taskId !== rootId ||
+      acc.activeRootMenu?.menu !== 'subtasks'
+    ) {
+      acc.toggleRootMenu(rootId, 'subtasks');
+    }
+    acc.expandForNewChild(parentTask.id, parentDepth, ancestorIds);
+
+    try {
+      await saveTask(newSubtask);
+    } catch (err) {
+      setLocalTasks(prevTasks);
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const lower = rawMsg.toLowerCase();
+      if (lower.includes('profundidade') || lower.includes('níve') || lower.includes('depth') || lower.includes('5')) {
+        alert('Limite máximo de 5 níveis de subtarefas atingido.');
+      } else if (lower.includes('ciclo') || lower.includes('circular') || lower.includes('cycle')) {
+        alert('Operação bloqueada: referência circular detectada.');
+      } else {
+        alert('Erro ao criar subtarefa: ' + rawMsg);
+      }
+    }
+  }, []);
+
+  const handleTreeCreateSibling = useCallback(async (
+    parentId: string | null,
+    title: string,
+  ) => {
+    if (!parentId) return;
+    const parentTask = localTasksRef.current.find((t) => t.id === parentId);
+    if (!parentTask) return;
+    await handleTreeCreateChild(parentTask, title);
+  }, [handleTreeCreateChild]);
+
+  const handleTreeRequestDelete = useCallback((node: TaskTreeNodeData) => {
+    const descendantCount = countTaskDescendants(node, node.task.id);
+    setDeleteCascadeTarget({ task: node.task, descendantCount });
+  }, []);
+
+  const handleConfirmCascadeDelete = async () => {
+    if (!deleteCascadeTarget || isDeletingCascade) return;
+    const targetId = deleteCascadeTarget.task.id;
+    setIsDeletingCascade(true);
+
+    const idsToRemove = new Set<string>([targetId]);
+    let added = true;
+    while (added) {
+      added = false;
+      for (const t of localTasks) {
+        if (t.parent_id && idsToRemove.has(t.parent_id) && !idsToRemove.has(t.id)) {
+          idsToRemove.add(t.id);
+          added = true;
+        }
+      }
+    }
+
+    try {
+      await deleteTask(targetId);
+      setLocalTasks((prev) => prev.filter((t) => !idsToRemove.has(t.id)));
+      setDeleteCascadeTarget(null);
+    } catch (err) {
+      alert('Erro ao excluir tarefa: ' + (err instanceof Error ? err.message : String(err)));
+    } finally {
+      setIsDeletingCascade(false);
+    }
+  };
+
+  const renderSubtasksDrawer = (rootTask: Task) => {
+    if (!enableSubtasks) return null;
+    const isSubtasksActive =
+      accordion.activeRootMenu?.taskId === rootTask.id &&
+      accordion.activeRootMenu?.menu === 'subtasks';
+    if (!isSubtasksActive) return null;
+
+    const rootNode = taskTreeNodeMap.get(rootTask.id);
+    const childrenNodes = rootNode?.children ?? [];
+    const childSiblings = childrenNodes.map((c) => c.task);
+
+    return (
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="ml-4 sm:ml-6 border-l-2 border-l-[#FFCC00]/70 pl-3 py-2 space-y-2"
+      >
+        {childrenNodes.map((childNode, index) => (
+          <TaskTreeNode
+            key={childNode.task.id}
+            node={childNode}
+            siblings={childSiblings}
+            isFirstSibling={index === 0}
+            isLastSibling={index === childrenNodes.length - 1}
+            accordion={accordion}
+            enableMultilevel={enableMultilevel}
+            subtaskProgressMode={subtaskProgressMode}
+            completionStatuses={advancedSettings?.completion_statuses}
+            isSubtasksActive={isSubtasksActive}
+            onToggleComplete={handleTreeToggleComplete}
+            onEditTask={handleEdit}
+            onRequestDelete={handleTreeRequestDelete}
+            onReorderSiblings={handleTreeReorderSiblings}
+            onCreateChild={handleTreeCreateChild}
+            onCreateSibling={handleTreeCreateSibling}
+          />
+        ))}
+
+        {inlineSubtaskParentId === rootTask.id ? (
+          <div className="flex items-center gap-2 bg-app/70 border border-[#FFCC00]/40 rounded-lg px-3 py-1.5">
+            <span className="material-symbols-outlined text-[16px] text-[#FFCC00]">
+              subdirectory_arrow_right
+            </span>
+            <input
+              ref={inlineSubtaskInputRef}
+              type="text"
+              autoFocus
+              value={inlineSubtaskTitle}
+              onChange={(e) => setInlineSubtaskTitle(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  if (e.nativeEvent.isComposing) return;
+                  if (!isSubtasksActive) return;
+                  const target = e.target as HTMLElement | null;
+                  if (
+                    target &&
+                    target !== inlineSubtaskInputRef.current &&
+                    (target.tagName === 'INPUT' ||
+                      target.tagName === 'TEXTAREA' ||
+                      target.isContentEditable)
+                  ) {
+                    return;
+                  }
+                  e.preventDefault();
+                  e.stopPropagation();
+                  void handleCreateInlineSubtask(rootTask);
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setInlineSubtaskParentId(null);
+                  setInlineSubtaskTitle('');
+                }
+              }}
+              placeholder="Nova subtarefa (rascunho)... Enter salva e empilha, Esc cancela"
+              className="flex-1 bg-transparent text-xs text-fg placeholder:text-fg-muted focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => void handleCreateInlineSubtask(rootTask)}
+              className="text-[11px] font-bold text-[#FFCC00] hover:underline px-1.5 cursor-pointer"
+            >
+              Salvar
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setInlineSubtaskParentId(null);
+                setInlineSubtaskTitle('');
+              }}
+              className="text-[11px] text-fg-muted hover:text-fg px-1 cursor-pointer"
+            >
+              Esc
+            </button>
+          </div>
+        ) : (
+          childrenNodes.length === 0 && (
+            <button
+              type="button"
+              onClick={() => openInlineSubtaskInput(rootTask.id)}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-fg-muted hover:text-[#FFCC00] px-2 py-1 rounded-md hover:bg-surface-hover transition-colors cursor-pointer"
+              title="Adicionar subtarefa rápida (rascunho)"
+            >
+              <span className="material-symbols-outlined text-[16px]">add</span>
+              <span>Adicionar subtarefa</span>
+            </button>
+          )
+        )}
+      </div>
+    );
+  };
 
   const hasAnyPrazo = processedTasks.some(t => t.prazo);
 
@@ -2573,6 +2972,9 @@ export function TasksView({
                 isAllSelected = selectedCategories.length === 0;
               } else if (col) {
                 options = col.options.map(o => o.value);
+                if (filterKey === 'prioridade') {
+                  options = sortSelectorOptionsByUsage(options, localTasks, 'prioridade', sortSelectorsByUsage);
+                }
                 isSelected = (v) => (customFilters[filterKey] || []).includes(v);
                 onToggle = (v) => toggleCustomFilter(filterKey, v);
                 onClear = () => setCustomFilters(prev => ({ ...prev, [filterKey]: [] }));
@@ -2610,18 +3012,40 @@ export function TasksView({
                       <span>🎯 Apenas Minhas</span>
                     </button>
                   )}
-                  {options.map(o => (
-                    <button
-                      type="button"
-                      key={o}
-                      onClick={() => onToggle(o)}
-                      className={`h-[26px] px-2.5 text-[11px] ${filterKey === 'responsavel' ? 'rounded-full' : 'rounded-md'} border transition-colors font-bold flex items-center justify-center gap-1 shrink-0 cursor-pointer ${isSelected(o) ? getBadgeColorClass(filterKey, o) : 'bg-surface border border-border-subtle text-fg-muted hover:text-fg hover:bg-surface-hover'
-                        }`}
-                    >
-                      {filterKey === 'responsavel' && <span className="material-symbols-outlined text-[12px]">person</span>}
-                      {o}
-                    </button>
-                  ))}
+                  {options.map(o => {
+                    const dimMeta = filterKey === 'dimensao' ? mergedDimensionByKey.get(o.trim().toLowerCase()) : undefined;
+                    const selected = isSelected(o);
+                    const customStyle = selected && dimMeta?.primary_color
+                      ? {
+                          borderColor: dimMeta.primary_color,
+                          backgroundColor: `${dimMeta.primary_color}26`,
+                          color: dimMeta.primary_color,
+                        }
+                      : undefined;
+                    return (
+                      <button
+                        type="button"
+                        key={o}
+                        onClick={() => onToggle(o)}
+                        style={customStyle}
+                        className={`h-[26px] px-2.5 text-[11px] ${filterKey === 'responsavel' ? 'rounded-full' : 'rounded-md'} border transition-colors font-bold flex items-center justify-center gap-1 shrink-0 cursor-pointer ${selected ? (customStyle ? '' : getBadgeColorClass(filterKey, o)) : 'bg-surface border border-border-subtle text-fg-muted hover:text-fg hover:bg-surface-hover'
+                          }`}
+                      >
+                        {filterKey === 'responsavel' && <span className="material-symbols-outlined text-[12px]">person</span>}
+                        {dimMeta?.avatar_url ? (
+                          <img src={dimMeta.avatar_url} alt="" className="w-3.5 h-3.5 rounded-full object-cover shrink-0" />
+                        ) : dimMeta?.icon ? (
+                          <span className="text-[11px] leading-none shrink-0">{dimMeta.icon}</span>
+                        ) : dimMeta?.primary_color ? (
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: dimMeta.primary_color }}
+                          />
+                        ) : null}
+                        {o}
+                      </button>
+                    );
+                  })}
                 </div>
               );
             })}
@@ -2790,6 +3214,14 @@ export function TasksView({
         );
       })()}
 
+      {activeScope === 'individual' && viewMode !== 'org_management' && (
+        <div className="mt-4">
+          <React.Suspense fallback={null}>
+            <FinanceSummaryCard dimensionOptions={mergedDimensions} />
+          </React.Suspense>
+        </div>
+      )}
+
       {viewMode === 'list' && displayMode !== 'eventos' && (
         <div data-tour="tasks-main-view" className="flex flex-col gap-2 mt-4 custom-scrollbar w-full relative" style={{ minHeight: '600px' }}>
           {/* Opção A — Desktop Cards com Pílulas Acima do Título (sem scroll horizontal) */}
@@ -2846,19 +3278,21 @@ export function TasksView({
                   Nenhuma tarefa encontrada.
                 </div>
               ) : (
-                processedTasks.map((task, idx) => {
+                processedTasks.filter((t) => !t.parent_id).map((task) => {
                   const displayResp = resolveResponsavelLabel(task);
-                  const hasChildren = !task.parent_id && localTasks.some((t) => t.parent_id === task.id);
-                  const nextTask = processedTasks[idx + 1];
-                  const isLastChildOfParent = Boolean(
-                    task.parent_id && (!nextTask || nextTask.parent_id !== task.parent_id)
-                  );
-                  const parentForInline = task.parent_id
-                    ? localTasks.find((t) => t.id === task.parent_id)
-                    : task;
-                  const showInlineBelow =
-                    (isLastChildOfParent && task.parent_id) ||
-                    (!task.parent_id && !hasChildren && inlineSubtaskParentId === task.id);
+                  const rootNode = taskTreeNodeMap.get(task.id);
+                  const hasChildren = Boolean(rootNode && rootNode.children.length > 0);
+                  const isSubtasksDrawerOpen =
+                    accordion.activeRootMenu?.taskId === task.id &&
+                    accordion.activeRootMenu?.menu === 'subtasks';
+                  const subtaskStats =
+                    rootNode && hasChildren
+                      ? getSubtaskCompletionStats(
+                          rootNode,
+                          subtaskProgressMode,
+                          advancedSettings?.completion_statuses,
+                        )
+                      : null;
                   return (
                     <React.Fragment key={task.id}>
                     <div
@@ -2904,15 +3338,29 @@ export function TasksView({
                               {selectedTasks.has(task.id) && <span className="material-symbols-outlined text-[13px] font-bold">check</span>}
                             </span>
                           </label>
-                          {hasChildren && (
+                          {hasChildren && enableSubtasks && (
                             <button
                               type="button"
-                              onClick={(e) => toggleExpand(e, task.id)}
-                              className="text-fg-muted hover:text-fg transition-colors flex items-center justify-center shrink-0 cursor-pointer"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                accordion.toggleRootMenu(task.id, 'subtasks');
+                                if (isSubtasksDrawerOpen && inlineSubtaskParentId === task.id) {
+                                  setInlineSubtaskParentId(null);
+                                  setInlineSubtaskTitle('');
+                                }
+                              }}
+                              aria-expanded={isSubtasksDrawerOpen}
+                              className="text-fg-muted hover:text-fg transition-colors inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                              title={isSubtasksDrawerOpen ? 'Recolher subtarefas' : 'Expandir subtarefas'}
                             >
                               <span className="material-symbols-outlined text-[18px]">
-                                {!collapsedTasks.has(task.id) ? 'expand_more' : 'chevron_right'}
+                                {isSubtasksDrawerOpen ? 'expand_more' : 'chevron_right'}
                               </span>
+                              {subtaskStats && subtaskStats.total > 0 && (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-surface-hover text-fg-secondary">
+                                  {subtaskStats.completed}/{subtaskStats.total} ({subtaskStats.percentage}%)
+                                </span>
+                              )}
                             </button>
                           )}
                           <div
@@ -2954,6 +3402,21 @@ export function TasksView({
                             compact
                             onTagsChange={(next) => setTaskTagsMap((prev) => ({ ...prev, [task.id]: next }))}
                           />
+                          {(() => {
+                            const projectHref = getTaskProjectHref(task);
+                            if (!projectHref) return null;
+                            return (
+                              <Link
+                                href={projectHref}
+                                onClick={(e) => e.stopPropagation()}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-accent-primary/15 text-accent-primary border border-accent-primary/30 hover:bg-accent-primary/25 transition-colors shrink-0"
+                                title="Abrir projeto no Studio"
+                              >
+                                <span className="material-symbols-outlined text-[13px]">palette</span>
+                                <span>Studio</span>
+                              </Link>
+                            );
+                          })()}
                         </div>
 
                         <div className="flex items-center gap-2 shrink-0">
@@ -3007,7 +3470,20 @@ export function TasksView({
                               <span className="material-symbols-outlined text-[17px]">playlist_add</span>
                             </button>
                           )}
-                          {!task.parent_id && (
+                          {!task.parent_id && enableSubtasks && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openInlineSubtaskInput(task.id);
+                      }}
+                      className="text-fg-muted hover:text-[#FFCC00] cursor-pointer"
+                      title="Adicionar subtarefa rápida (rascunho)"
+                    >
+                      <span className="material-symbols-outlined text-[18px]">playlist_add</span>
+                    </button>
+                  )}
+                  {!task.parent_id && (
                             <button
                               type="button"
                               onClick={(e) => {
@@ -3091,61 +3567,7 @@ export function TasksView({
                         )}
                       </div>
                     </div>
-                    {showInlineBelow && enableSubtasks && parentForInline && (
-                      <div className="ml-6 border-l-4 border-l-[#FFCC00] pl-3 py-1.5">
-                        {inlineSubtaskParentId === parentForInline.id ? (
-                          <div className="flex items-center gap-2 bg-app/70 border border-[#FFCC00]/40 rounded-lg px-3 py-1.5">
-                            <span className="material-symbols-outlined text-[16px] text-[#FFCC00]">subdirectory_arrow_right</span>
-                            <input
-                              ref={inlineSubtaskInputRef}
-                              type="text"
-                              autoFocus
-                              value={inlineSubtaskTitle}
-                              onChange={(e) => setInlineSubtaskTitle(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  handleCreateInlineSubtask(parentForInline);
-                                } else if (e.key === 'Escape') {
-                                  e.preventDefault();
-                                  setInlineSubtaskParentId(null);
-                                  setInlineSubtaskTitle('');
-                                }
-                              }}
-                              placeholder="Nova subtarefa (rascunho)... Enter salva e empilha, Esc cancela"
-                              className="flex-1 bg-transparent text-xs text-fg placeholder:text-fg-muted focus:outline-none"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => handleCreateInlineSubtask(parentForInline)}
-                              className="text-[11px] font-bold text-[#FFCC00] hover:underline px-1.5 cursor-pointer"
-                            >
-                              Salvar
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setInlineSubtaskParentId(null);
-                                setInlineSubtaskTitle('');
-                              }}
-                              className="text-[11px] text-fg-muted hover:text-fg px-1 cursor-pointer"
-                            >
-                              Esc
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => openInlineSubtaskInput(parentForInline.id)}
-                            className="inline-flex items-center gap-1 text-xs font-semibold text-fg-muted hover:text-[#FFCC00] px-2 py-1 rounded-md hover:bg-surface-hover transition-colors cursor-pointer"
-                            title="Adicionar subtarefa rápida (rascunho)"
-                          >
-                            <span className="material-symbols-outlined text-[16px]">add</span>
-                            <span>Adicionar subtarefa</span>
-                          </button>
-                        )}
-                      </div>
-                    )}
+                    {renderSubtasksDrawer(task)}
                     </React.Fragment>
                   );
                 })
@@ -3449,18 +3871,12 @@ export function TasksView({
 
           {/* Mobile View (Cards) */}
           <div ref={mobileContainerRef} style={{ overflowAnchor: 'none' }} className="md:hidden space-y-4 pb-20 mt-4">
-            {processedTasks.map((task, idx) => {
-              const hasChildren = !task.parent_id && localTasks.some((t) => t.parent_id === task.id);
-              const nextTask = processedTasks[idx + 1];
-              const isLastChildOfParent = Boolean(
-                task.parent_id && (!nextTask || nextTask.parent_id !== task.parent_id)
-              );
-              const parentForInline = task.parent_id
-                ? localTasks.find((t) => t.id === task.parent_id)
-                : task;
-              const showInlineBelow =
-                (isLastChildOfParent && task.parent_id) ||
-                (!task.parent_id && !hasChildren && inlineSubtaskParentId === task.id);
+            {processedTasks.filter((t) => !t.parent_id).map((task) => {
+              const rootNode = taskTreeNodeMap.get(task.id);
+              const hasChildren = Boolean(rootNode && rootNode.children.length > 0);
+              const isSubtasksDrawerOpen =
+                accordion.activeRootMenu?.taskId === task.id &&
+                accordion.activeRootMenu?.menu === 'subtasks';
               return (
               <React.Fragment key={task.id}>
               <div
@@ -3495,6 +3911,19 @@ export function TasksView({
                       {selectedTasks.has(task.id) && <span className="material-symbols-outlined text-[13px] font-bold">check</span>}
                     </span>
                   </label>
+                  {!task.parent_id && enableSubtasks && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openInlineSubtaskInput(task.id);
+                      }}
+                      className="text-fg-muted hover:text-[#FFCC00] cursor-pointer"
+                      title="Adicionar subtarefa rápida (rascunho)"
+                    >
+                      <span className="material-symbols-outlined text-[18px]">playlist_add</span>
+                    </button>
+                  )}
                   {!task.parent_id && (
                     <button
                       type="button"
@@ -3517,9 +3946,23 @@ export function TasksView({
                 </div>
 
                 <div className={`pr-16 flex items-start gap-2`}>
-                  {!task.parent_id && localTasks.some(t => t.parent_id === task.id) && (
-                    <button onClick={(e) => toggleExpand(e, task.id)} className="text-fg-muted hover:text-white transition-colors flex items-center justify-center shrink-0 mt-0.5">
-                      <span className="material-symbols-outlined text-[20px]">{!collapsedTasks.has(task.id) ? 'expand_more' : 'chevron_right'}</span>
+                  {hasChildren && enableSubtasks && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        accordion.toggleRootMenu(task.id, 'subtasks');
+                        if (isSubtasksDrawerOpen && inlineSubtaskParentId === task.id) {
+                          setInlineSubtaskParentId(null);
+                          setInlineSubtaskTitle('');
+                        }
+                      }}
+                      aria-expanded={isSubtasksDrawerOpen}
+                      className="text-fg-muted hover:text-white transition-colors flex items-center justify-center shrink-0 mt-0.5 cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-[20px]">
+                        {isSubtasksDrawerOpen ? 'expand_more' : 'chevron_right'}
+                      </span>
                     </button>
                   )}
                   {(!task.parent_id || !localTasks.some(t => t.parent_id === task.id)) && (
@@ -3544,6 +3987,23 @@ export function TasksView({
                       completionStatuses={advancedSettings?.completion_statuses}
                       onToggleSubtask={handleToggleSubtaskQuick}
                     />
+                    {(() => {
+                      const projectHref = getTaskProjectHref(task);
+                      if (!projectHref) return null;
+                      return (
+                        <div className="mt-1">
+                          <Link
+                            href={projectHref}
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-accent-primary/15 text-accent-primary border border-accent-primary/30 hover:bg-accent-primary/25 transition-colors"
+                            title="Abrir projeto no Studio"
+                          >
+                            <span className="material-symbols-outlined text-[12px]">palette</span>
+                            <span>Abrir no Studio</span>
+                          </Link>
+                        </div>
+                      );
+                    })()}
                     {task.descricao && (
                       <div className="mt-1 flex flex-col items-start w-full">
                         <p className={`text-[11px] text-fg-secondary transition-all ${(expandedTasks.includes(task.id) || advancedSettings?.auto_expand_descriptions) ? 'whitespace-pre-wrap' : 'line-clamp-2'}`}>
@@ -3613,49 +4073,7 @@ export function TasksView({
                   </div>
                 )}
               </div>
-              {showInlineBelow && enableSubtasks && parentForInline && (
-                <div className="ml-4 border-l-2 border-l-accent-secondary pl-3 py-1">
-                  {inlineSubtaskParentId === parentForInline.id ? (
-                    <div className="flex items-center gap-2 bg-surface border border-accent-secondary/40 rounded-lg px-2.5 py-1.5">
-                      <input
-                        ref={inlineSubtaskInputRef}
-                        type="text"
-                        autoFocus
-                        value={inlineSubtaskTitle}
-                        onChange={(e) => setInlineSubtaskTitle(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            handleCreateInlineSubtask(parentForInline);
-                          } else if (e.key === 'Escape') {
-                            e.preventDefault();
-                            setInlineSubtaskParentId(null);
-                            setInlineSubtaskTitle('');
-                          }
-                        }}
-                        placeholder="Nova subtarefa (rascunho)..."
-                        className="flex-1 bg-transparent text-xs text-fg placeholder:text-fg-muted focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => handleCreateInlineSubtask(parentForInline)}
-                        className="text-[11px] font-bold text-accent-secondary px-1.5"
-                      >
-                        Salvar
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => openInlineSubtaskInput(parentForInline.id)}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-fg-muted hover:text-accent-secondary px-2 py-1 rounded-md"
-                    >
-                      <span className="material-symbols-outlined text-[16px]">add</span>
-                      <span>Adicionar subtarefa</span>
-                    </button>
-                  )}
-                </div>
-              )}
+              {renderSubtasksDrawer(task)}
               </React.Fragment>
               );
             })}
@@ -3820,6 +4238,16 @@ export function TasksView({
         userFiles={userFiles}
         onFilesUpdated={() => { }}
       />
+      <TaskDeleteCascadeModal
+        isOpen={Boolean(deleteCascadeTarget)}
+        taskTitle={deleteCascadeTarget?.task.nome || ''}
+        descendantCount={deleteCascadeTarget?.descendantCount || 0}
+        isDeleting={isDeletingCascade}
+        onConfirm={handleConfirmCascadeDelete}
+        onCancel={() => {
+          if (!isDeletingCascade) setDeleteCascadeTarget(null);
+        }}
+      />
       <BulkEditModal
         isOpen={isBulkEditModalOpen}
         onClose={() => setIsBulkEditModalOpen(false)}
@@ -3895,10 +4323,27 @@ export function TasksView({
               const col = columns.find(c => c.key === quickEdit.field);
               let opts = (col?.options || []).map((o: any) => o.value || o);
 
-              // Se for categoria, dimensão ou status, mescla com os valores únicos existentes para não perder nada
-              if (quickEdit.field === 'status') opts = Array.from(new Set(['rascunho', ...opts, ...uniqueStatuses]));
+              // Se for categoria, dimensão, status ou prioridade, mescla e ordena por uso
+              if (quickEdit.field === 'status') {
+                opts = sortSelectorOptionsByUsage(
+                  Array.from(new Set(['rascunho', ...opts, ...uniqueStatuses])),
+                  localTasks,
+                  'status',
+                  sortSelectorsByUsage
+                );
+              }
               if (quickEdit.field === 'categoria') opts = Array.from(new Set([...opts, ...uniqueCategories]));
-              if (quickEdit.field === 'dimensao') opts = Array.from(new Set([...opts, ...uniqueDimensions.filter(d => d !== 'favoritas')]));
+              if (quickEdit.field === 'dimensao') {
+                opts = sortSelectorOptionsByUsage(
+                  Array.from(new Set([...opts, ...uniqueDimensions.filter(d => d !== 'favoritas')])),
+                  localTasks,
+                  'dimensao',
+                  sortSelectorsByUsage
+                );
+              }
+              if (quickEdit.field === 'prioridade') {
+                opts = sortSelectorOptionsByUsage(opts, localTasks, 'prioridade', sortSelectorsByUsage);
+              }
 
               const displayOpts = Array.from(new Set([...opts, ""])); // Sempre permite limpar (Nenhum)
 

@@ -15,16 +15,18 @@ function getInitialNotificationState(): NotificationPermission | 'unsupported' {
 
 const STORAGE_KEY = 'aurtistic_self_care_expanded';
 
-function getStoredExpanded(): boolean {
-  if (typeof window === 'undefined') return false;
+function getStoredExpanded(defaultExpanded: boolean): boolean {
+  if (typeof window === 'undefined') return defaultExpanded;
   try {
-    return localStorage.getItem(STORAGE_KEY) === 'true';
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw === null) return defaultExpanded;
+    return raw === 'true';
   } catch {
-    return false;
+    return defaultExpanded;
   }
 }
 
-export function SelfCareHub() {
+export function SelfCareHub({ defaultExpanded = false }: { defaultExpanded?: boolean } = {}) {
   const {
     configs,
     dailyLog,
@@ -43,7 +45,7 @@ export function SelfCareHub() {
     requestNotificationPermission,
   } = useSelfCareAlarms();
 
-  const [isExpanded, setIsExpanded] = useState<boolean>(getStoredExpanded);
+  const [isExpanded, setIsExpanded] = useState<boolean>(() => getStoredExpanded(defaultExpanded));
   const openedTemporarilyByTourRef = React.useRef(false);
 
   const toggleExpanded = () => {

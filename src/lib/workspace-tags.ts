@@ -1,6 +1,6 @@
 // Este programa é um software livre (Licença AGPLv3)
 
-export type TagEntityType = 'task' | 'project' | 'folder' | 'vault_entry';
+export type TagEntityType = 'task' | 'project' | 'folder' | 'vault_entry' | 'notebook_entry';
 
 export interface WorkspaceTag {
   id: string;
@@ -24,12 +24,12 @@ export interface WorkspaceTagLink {
   tag?: WorkspaceTag | null;
 }
 
-export type GlobalSearchCategory = 'task' | 'project' | 'folder' | 'vault_entry';
+export type GlobalSearchCategory = 'task' | 'project' | 'folder' | 'vault_entry' | 'notebook_entry';
 
 export interface GlobalSearchResultItem {
   id: string;
   category: GlobalSearchCategory;
-  categoryLabel: 'Tarefa' | 'Projeto' | 'Pasta' | 'Cofre';
+  categoryLabel: 'Tarefa' | 'Projeto' | 'Pasta' | 'Cofre' | 'Caderno';
   title: string;
   subtitle: string;
   href: string;
@@ -50,6 +50,7 @@ export interface GlobalSearchResponse {
     project: GlobalSearchResultItem[];
     folder: GlobalSearchResultItem[];
     vault_entry: GlobalSearchResultItem[];
+    notebook_entry: GlobalSearchResultItem[];
   };
   suggestedTags: Array<WorkspaceTag & { scopeLabel: string }>;
 }

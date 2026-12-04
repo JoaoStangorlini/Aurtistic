@@ -29,11 +29,13 @@ import type {
 export const dynamic = 'force-dynamic';
 
 interface LabDivPageProps {
-  searchParams?: Promise<{ org?: string; view?: string; scope?: string }>;
+  searchParams?: Promise<{ org?: string; view?: string; scope?: string; projectId?: string }>;
 }
 
 export default async function LabDivPage({ searchParams }: LabDivPageProps) {
   const params = await searchParams;
+  const initialProjectId =
+    params?.projectId && isUuid(params.projectId) ? params.projectId : null;
   const rawOrgParam = (params?.org || 'labdiv').toLowerCase().trim();
   const targetOrgParam =
     rawOrgParam === 'hackerspace'
@@ -503,6 +505,7 @@ export default async function LabDivPage({ searchParams }: LabDivPageProps) {
       userOrganizations={finalUserOrganizations}
       initialView={params?.view === 'studio' || params?.view === 'designer' ? 'studio' : 'organizacoes'}
       userAvatarUrl={userAvatarUrl}
+      {...({ initialProjectId } as Record<string, unknown>)}
     />
   );
 }

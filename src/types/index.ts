@@ -67,6 +67,35 @@ export interface AgendaEvent {
   created_at: string;
 }
 
+export interface AdvancedSettings {
+  enable_subtasks?: boolean;
+  enable_multilevel_subtasks?: boolean;
+  subtask_progress_mode?: 'recursive' | 'direct';
+  enable_workspaces?: boolean;
+  sync_curriculum_photo?: boolean;
+  completion_statuses?: string[];
+  auto_fill_dimension?: boolean;
+  pre_fill_defaults?: boolean;
+  default_task_values?: Record<string, unknown>;
+  default_display_mode?: string;
+  default_view_mode?: string;
+  start_in_daily_followup?: boolean;
+  show_quick_links?: boolean;
+  show_quick_filters?: boolean;
+  auto_complete_parent?: boolean;
+  auto_complete_subtasks?: boolean;
+  inherit_parent_attributes?: boolean;
+  prevent_parent_completion_if_subtasks_pending?: boolean;
+  auto_expand_descriptions?: boolean;
+  pin_favorites_to_top?: boolean;
+  enable_badge_quick_edit?: boolean;
+  show_export_buttons?: boolean;
+  confirm_on_delete?: boolean;
+  soft_delete_to_discarded?: boolean;
+  /** Ordena opções de Dimensões, Status e Prioridade por frequência de uso (default: true). */
+  sort_selectors_by_usage?: boolean;
+}
+
 export * from './storage';
 export * from './portfolio';
 export * from './organizations';

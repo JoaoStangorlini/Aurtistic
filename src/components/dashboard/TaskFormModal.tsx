@@ -1,19 +1,31 @@
 // Este programa é um software livre (Licença AGPLv3)
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import Link from 'next/link';
 import { Task, TaskColumn, UserFileIndexRow } from '@/types';
 import { saveTask, deleteTask, saveTaskWithSubtasks } from '@/lib/offlineActions';
 import { getOrganizationDetailsAction } from '@/app/(dashboard)/organizacoes/actions';
 import { Badge, getBadgeColorClass } from './Badge';
 import { CustomSelect } from './CustomSelect';
+import { InlineDimensionCreator } from './InlineDimensionCreator';
 import { createClient } from '@/utils/supabase/client';
 import { useAurtisticMedia } from '@/components/media/AurtisticMediaContext';
 import { TaskFilePickerModal } from '@/components/tarefas/TaskFilePickerModal';
 import { TagPicker } from '@/components/shared/TagPicker';
 import { OrganizationMaterialSelector } from '@/components/organizacoes/OrganizationMaterialSelector';
-import { updateFileEcosystemLinksAction } from '@/app/(dashboard)/servidor/actions';
-import { formatStorageBytes } from '@/lib/edge-urls';
+import {
+  updateFileEcosystemLinksAction,
+  issueTaskAttachmentTicketAction,
+  cleanupOrphanTaskAttachmentsAction,
+} from '@/app/(dashboard)/servidor/actions';
+import { formatStorageBytes, buildTenantStreamUrl } from '@/lib/edge-urls';
+import {
+  mergeDimensionsWithOrganizations,
+  extractDimensionOptionsFromColumns,
+  type MergedDimensionOption,
+} from '@/lib/dimensions-helper';
+import { sortSelectorOptionsByUsage } from '@/lib/selector-usage-sort';
 
 interface TaskFormModalProps {
   isOpen: boolean;
@@ -32,6 +44,17 @@ interface TaskFormModalProps {
   organizations?: any[];
   subteams?: any[];
   members?: any[];
+  tasks?: Task[];
+}
+
+interface AttachmentSessionState {
+  ticket: string;
+  serverUrl?: string;
+  prefix: string;
+  scopeType: 'user' | 'org';
+  isTempQuota: boolean;
+  quotaLimitBytes: number;
+  canWrite: boolean;
 }
 
 export function TaskFormModal({
@@ -51,13 +74,21 @@ export function TaskFormModal({
   organizations = [],
   subteams: subteamsProp = [],
   members: membersProp = [],
+  tasks = [],
 }: TaskFormModalProps) {
   const { openNoteInPlace, openPhotoInPlace, playAudioInPlace, activeTicket, vaultTicket } = useAurtisticMedia();
   const [isFilePickerOpen, setIsFilePickerOpen] = useState(false);
   const [unlinkingFile, setUnlinkingFile] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [freqType, setFreqType] = useState('');
   const [freqDetail, setFreqDetail] = useState('');
+  const [createdDimensions, setCreatedDimensions] = useState<MergedDimensionOption[]>([]);
+  const [draftUploadedPaths, setDraftUploadedPaths] = useState<string[]>([]);
+  const [attachmentSession, setAttachmentSession] = useState<AttachmentSessionState | null>(null);
+  const [attachmentLoading, setAttachmentLoading] = useState(false);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const savedRef = useRef(false);
 
   // Local state for subtasks (both existing and newly added in this session)
   const [localSubtasks, setLocalSubtasks] = useState<Partial<Task>[]>([]);
@@ -81,6 +112,9 @@ export function TaskFormModal({
   }));
 
   useEffect(() => {
+    savedRef.current = false;
+    setDraftUploadedPaths([]);
+    setAttachmentError(null);
     if (task) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setFormData({
@@ -95,6 +129,7 @@ export function TaskFormModal({
         prazo: task.prazo && !isNaN(new Date(task.prazo).getTime()) ? new Date(new Date(task.prazo).getTime() - (new Date(task.prazo).getTimezoneOffset() * 60000)).toISOString().slice(0, 16) : '',
         descricao: task.descricao || '',
         frequencia: task.frequencia || '',
+        project_id: task.project_id || null,
         is_personal: task.is_personal !== undefined ? task.is_personal : (task.organization_id ? false : true),
         organization_id: task.organization_id || null,
         subteam_id: task.subteam_id || null,
@@ -144,6 +179,7 @@ export function TaskFormModal({
         prazo: defaultValues?.prazo || '',
         descricao: defaultValues?.descricao || '',
         frequencia: defaultValues?.frequencia || '',
+        project_id: defaultValues?.project_id || null,
         is_personal: isPersonal,
         organization_id: autoOrgId,
         subteam_id: defaultValues?.subteam_id || null,
@@ -205,6 +241,98 @@ export function TaskFormModal({
   const [isMoreOptionsOpen, setIsMoreOptionsOpen] = useState(() => Boolean(task?.frequencia || (task?.custom_fields && Object.keys(task.custom_fields).length > 0)));
   const isSubmittingRef = useRef(false);
 
+  const effectiveTaskId = formData.id || task?.id || '';
+  const effectiveOrgId = !formData.is_personal ? (formData.organization_id || null) : null;
+
+  const fetchAttachmentSession = useCallback(async (preferredMode: 'write' | 'read' = 'write'): Promise<AttachmentSessionState | null> => {
+    if (!effectiveTaskId) return null;
+    if (!formData.is_personal && !effectiveOrgId) return null;
+
+    setAttachmentLoading(true);
+    setAttachmentError(null);
+    try {
+      let res = await issueTaskAttachmentTicketAction({
+        taskId: effectiveTaskId,
+        organizationId: effectiveOrgId,
+        mode: preferredMode,
+      });
+
+      if (!res.ok && preferredMode === 'write' && effectiveOrgId) {
+        res = await issueTaskAttachmentTicketAction({
+          taskId: effectiveTaskId,
+          organizationId: effectiveOrgId,
+          mode: 'read',
+        });
+      }
+
+      if (res.ok) {
+        const session: AttachmentSessionState = {
+          ticket: res.ticket.ticket,
+          serverUrl: res.serverUrl,
+          prefix: res.prefix,
+          scopeType: res.scopeType,
+          isTempQuota: res.isTempQuota,
+          quotaLimitBytes: res.quotaLimitBytes,
+          canWrite: res.canWrite,
+        };
+        setAttachmentSession(session);
+        return session;
+      }
+
+      setAttachmentError(res.error || 'Falha ao obter ticket de anexo.');
+      return null;
+    } catch (err: unknown) {
+      setAttachmentError(err instanceof Error ? err.message : 'Falha ao obter ticket de anexo.');
+      return null;
+    } finally {
+      setAttachmentLoading(false);
+    }
+  }, [effectiveTaskId, effectiveOrgId, formData.is_personal]);
+
+  useEffect(() => {
+    if (!isOpen || !effectiveTaskId) return;
+    void fetchAttachmentSession('write');
+  }, [isOpen, effectiveTaskId, fetchAttachmentSession]);
+
+  const handleOpenFilePicker = async () => {
+    await fetchAttachmentSession('write');
+    setIsFilePickerOpen(true);
+  };
+
+  const handleCancelClose = async () => {
+    if (!task?.id && !savedRef.current && draftUploadedPaths.length > 0 && effectiveTaskId) {
+      try {
+        await cleanupOrphanTaskAttachmentsAction({
+          relativePaths: draftUploadedPaths,
+          organizationId: effectiveOrgId,
+          taskId: effectiveTaskId,
+        });
+        onFilesUpdated?.();
+      } catch {
+        // cleanup silencioso
+      }
+    }
+    onClose();
+  };
+
+  const handleCancelCloseRef = useRef(handleCancelClose);
+  handleCancelCloseRef.current = handleCancelClose;
+
+  useEffect(() => {
+    if (!isOpen || isFilePickerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !loading) {
+        // Não fecha o modal pai se houver outro popover/dialog filho aberto por cima
+        const openDialogs = document.querySelectorAll('[role="dialog"]');
+        if (openDialogs.length > 1) return;
+        e.preventDefault();
+        void handleCancelCloseRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, isFilePickerOpen, loading]);
+
   // ⚠️ Early return DEVE vir DEPOIS de todos os hooks (Rules of Hooks)
   if (!isOpen) return null;
 
@@ -234,6 +362,7 @@ export function TaskFormModal({
     }
     isSubmittingRef.current = true;
     setLoading(true);
+    setSubmitError(null);
     try {
       let photoUrl = formData.custom_fields?.foto_url || null;
 
@@ -309,9 +438,19 @@ export function TaskFormModal({
         await saveTaskWithSubtasks(parentPayload, subtasksForDim);
       }
 
+      savedRef.current = true;
       onClose();
     } catch (err) {
-      alert('Erro ao salvar tarefa: ' + String(err));
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const lower = rawMsg.toLowerCase();
+      let friendlyMsg = 'Erro ao salvar tarefa: ' + rawMsg;
+      if (lower.includes('profundidade') || lower.includes('níve') || lower.includes('depth') || lower.includes('5')) {
+        friendlyMsg = 'Limite máximo de 5 níveis de subtarefas atingido. Mova ou crie a subtarefa em um nível superior.';
+      } else if (lower.includes('ciclo') || lower.includes('circular') || lower.includes('cycle') || lower.includes('ancestral')) {
+        friendlyMsg = 'Não é possível vincular uma tarefa a si mesma ou a um de seus próprios descendentes (referência circular).';
+      }
+      setSubmitError(friendlyMsg);
+      alert(friendlyMsg);
       setUploadingImage(false);
     } finally {
       isSubmittingRef.current = false;
@@ -324,6 +463,7 @@ export function TaskFormModal({
     if (!file) return;
 
     setLoading(true);
+    setSubmitError(null);
     try {
       const { parseTasksFromCSV } = await import('@/utils/csv');
       const tasks = await parseTasksFromCSV(file);
@@ -355,8 +495,10 @@ export function TaskFormModal({
     if (!task || !task.id) return;
     if (!confirm('Tem certeza que deseja excluir esta tarefa?')) return;
     setLoading(true);
+    setSubmitError(null);
     try {
       await deleteTask(task.id);
+      savedRef.current = true;
       onClose();
     } catch (err) {
       alert('Erro ao deletar: ' + String(err));
@@ -370,9 +512,14 @@ export function TaskFormModal({
     setFormData(prev => ({ ...prev, [e.target.name]: e.target.value }));
   };
 
+  const enableMultilevelSubtasks = advancedSettings?.enable_multilevel_subtasks !== false;
+  const canCreateChildInModal = enableMultilevelSubtasks || !formData.parent_id;
+
   const handleAddSubtask = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
+      if (e.nativeEvent.isComposing) return;
       e.preventDefault();
+      if (!canCreateChildInModal) return;
       if (!newSubtaskTitle.trim()) return;
       const inheritAttrs = advancedSettings?.inherit_parent_attributes !== false;
 
@@ -438,7 +585,9 @@ export function TaskFormModal({
     return col.options.map(o => ({ label: o.label, value: o.value, color: o.color }));
   };
 
-  const statusOptions = getColumnOptions('status', [
+  const sortByUsage = advancedSettings?.sort_selectors_by_usage !== false;
+
+  const rawStatusOptions = getColumnOptions('status', [
     { label: 'Rascunho', value: 'rascunho' },
     { label: 'Não iniciada', value: 'não iniciada' },
     { label: 'Em progresso', value: 'em progresso' },
@@ -446,13 +595,15 @@ export function TaskFormModal({
     { label: 'Completa', value: 'completa' },
     { label: 'Descartada', value: 'descartada' }
   ]);
+  const statusOptions = sortSelectorOptionsByUsage(rawStatusOptions, tasks, 'status', sortByUsage);
 
-  const prioridadeOptions = getColumnOptions('prioridade', [
+  const rawPrioridadeOptions = getColumnOptions('prioridade', [
     { label: 'Nenhuma', value: '' },
     { label: 'Baixa', value: 'Baixa' },
     { label: 'Média', value: 'Média' },
     { label: 'Alta', value: 'Alta' }
   ]);
+  const prioridadeOptions = sortSelectorOptionsByUsage(rawPrioridadeOptions, tasks, 'prioridade', sortByUsage);
 
   const responsavelOptions = getColumnOptions('responsavel', [
     { label: 'Nenhum', value: '' },
@@ -472,13 +623,44 @@ export function TaskFormModal({
     ? [...baseCategoriaOptions, ...extraCategoriaOptions]
     : (extraCategoriaOptions.length > 0 ? [{ label: 'Nenhuma', value: '' }, ...extraCategoriaOptions] : []);
 
-  const baseDimensaoOptions = getColumnOptions('dimensao', []);
-  const extraDimensaoOptions = (uniqueDimensions || [])
-    .filter(d => d && d !== 'favoritas' && !baseDimensaoOptions.some(o => o.value === d))
-    .map(d => ({ label: d, value: d }));
-  const dimensaoOptions = baseDimensaoOptions.length > 0
-    ? [...baseDimensaoOptions, ...extraDimensaoOptions]
-    : (extraDimensaoOptions.length > 0 ? [{ label: 'Nenhuma', value: '' }, ...extraDimensaoOptions] : []);
+  const mergedDimensaoBase = mergeDimensionsWithOrganizations(
+    extractDimensionOptionsFromColumns(columns),
+    organizations
+  );
+  const seenDimKeys = new Set(mergedDimensaoBase.map((d) => d.value.trim().toLowerCase()));
+  const extraDimensaoOptions: MergedDimensionOption[] = [];
+  for (const d of uniqueDimensions || []) {
+    if (!d || d === 'favoritas') continue;
+    const k = d.trim().toLowerCase();
+    if (!seenDimKeys.has(k)) {
+      seenDimKeys.add(k);
+      extraDimensaoOptions.push({ label: d, value: d, source: 'column' });
+    }
+  }
+  for (const d of createdDimensions) {
+    const k = d.value.trim().toLowerCase();
+    if (!seenDimKeys.has(k)) {
+      seenDimKeys.add(k);
+      extraDimensaoOptions.push(d);
+    }
+  }
+  const combinedDimensaoOptions = [...mergedDimensaoBase, ...extraDimensaoOptions];
+  const dimensaoOptions = sortSelectorOptionsByUsage(
+    (combinedDimensaoOptions.length > 0
+      ? combinedDimensaoOptions
+      : [{ label: 'Nenhuma', value: '', source: 'column' as const }]) as Array<MergedDimensionOption & Record<string, unknown>>,
+    tasks,
+    'dimensao',
+    sortByUsage
+  ) as MergedDimensionOption[];
+
+  const projectId = formData.project_id || task?.project_id || null;
+  const projectOrg = organizations.find((o) => o.id === (formData.organization_id || task?.organization_id));
+  const studioProjectHref = projectId
+    ? (!formData.is_personal && projectOrg?.slug
+        ? `/labdiv?org=${encodeURIComponent(projectOrg.slug)}&projectId=${encodeURIComponent(projectId)}`
+        : `/studio?projectId=${encodeURIComponent(projectId)}`)
+    : null;
 
   const handleEditCol = (key: string) => {
     if (!onEditColumn) return;
@@ -487,12 +669,31 @@ export function TaskFormModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[2000] flex items-center justify-center bg-black/60 p-4 pb-24 sm:pb-4">
+    <div
+      className="fixed inset-0 z-[2000] flex items-center justify-center bg-black/60 p-4 pb-24 sm:pb-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !loading && !isFilePickerOpen) {
+          void handleCancelClose();
+        }
+      }}
+    >
       <div className="bg-surface border border-border-subtle rounded-3xl shadow-xl w-full max-w-3xl max-h-[75vh] sm:max-h-[90vh] flex flex-col">
 
-        <div className="flex justify-between items-center p-6 border-b border-border-subtle">
-          <h2 className="text-xl font-bold text-[#FFCC00]">{task ? 'Editar Tarefa' : 'Nova Tarefa'}</h2>
-          <button onClick={onClose} className="text-fg-secondary hover:text-fg">
+        <div className="flex justify-between items-center p-6 border-b border-border-subtle gap-3">
+          <div className="flex items-center gap-3 flex-wrap min-w-0">
+            <h2 className="text-xl font-bold text-[#FFCC00]">{task ? 'Editar Tarefa' : 'Nova Tarefa'}</h2>
+            {studioProjectHref && (
+              <Link
+                href={studioProjectHref}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-accent-primary/15 hover:bg-accent-primary/25 text-accent-primary border border-accent-primary/30 transition-colors"
+              >
+                <span className="material-symbols-outlined text-[15px]">palette</span>
+                Abrir no Studio
+                <span className="material-symbols-outlined text-[14px]">open_in_new</span>
+              </Link>
+            )}
+          </div>
+          <button type="button" onClick={() => void handleCancelClose()} className="text-fg-secondary hover:text-fg shrink-0 cursor-pointer">
             <span className="material-symbols-outlined">close</span>
           </button>
         </div>
@@ -984,16 +1185,27 @@ export function TaskFormModal({
                   )}
                 </div>
 
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={newSubtaskTitle}
-                    onChange={(e) => setNewSubtaskTitle(e.target.value)}
-                    onKeyDown={handleAddSubtask}
-                    placeholder="Adicionar subtarefa (pressione Enter)"
-                    className="flex-1 bg-surface border border-border-subtle rounded-xl px-3.5 py-2 text-xs text-fg focus:outline-none focus:border-[#FFCC00]"
-                  />
-                </div>
+                {canCreateChildInModal ? (
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={newSubtaskTitle}
+                      onChange={(e) => setNewSubtaskTitle(e.target.value)}
+                      onKeyDown={handleAddSubtask}
+                      placeholder="Adicionar subtarefa (pressione Enter)"
+                      className="flex-1 bg-surface border border-border-subtle rounded-xl px-3.5 py-2 text-xs text-fg focus:outline-none focus:border-[#FFCC00]"
+                    />
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-fg-muted px-1">
+                    Subtarefas multinível desativadas nas configurações avançadas (níveis existentes preservados).
+                  </p>
+                )}
+                {submitError && (
+                  <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-400">
+                    {submitError}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1033,9 +1245,22 @@ export function TaskFormModal({
                 {/* Dimensão e Categoria */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs text-fg-muted uppercase tracking-wider mb-1.5 font-bold">
-                      Dimensões
-                    </label>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <label className="block text-xs text-fg-muted uppercase tracking-wider font-bold">
+                        Dimensões
+                      </label>
+                      <InlineDimensionCreator
+                        onCreated={(newDim) => {
+                          setCreatedDimensions((prev) => {
+                            const exists = prev.some((d) => d.value.trim().toLowerCase() === newDim.value.trim().toLowerCase());
+                            return exists ? prev : [...prev, newDim];
+                          });
+                          setSelectedDimensions((prev) =>
+                            prev.includes(newDim.value) ? prev : [...prev, newDim.value]
+                          );
+                        }}
+                      />
+                    </div>
                     <div className="flex flex-wrap gap-1.5 bg-surface border border-border-subtle rounded-xl p-2 min-h-[42px] max-h-28 overflow-y-auto">
                       {dimensaoOptions.map((opt) => {
                         const isSelected = selectedDimensions.includes(opt.value);
@@ -1049,10 +1274,14 @@ export function TaskFormModal({
                                 setSelectedDimensions((prev) => [...prev, opt.value]);
                               }
                             }}
-                            className={`cursor-pointer transition-all border ${isSelected ? 'border-[#FFCC00] ring-1 ring-[#FFCC00]' : 'border-transparent opacity-60 hover:opacity-100'
+                            className={`cursor-pointer transition-all border inline-flex items-center gap-1 ${isSelected ? 'border-[#FFCC00] ring-1 ring-[#FFCC00]' : 'border-transparent opacity-60 hover:opacity-100'
                               } rounded-md`}
                           >
-                            <Badge type="dimensao" value={opt.label} customColor={opt.color} />
+                            {opt.avatar_url && (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={opt.avatar_url} alt="" className="w-4 h-4 rounded-full object-cover ml-1" />
+                            )}
+                            <Badge type="dimensao" value={opt.label} customColor={opt.color || opt.primary_color} />
                           </div>
                         );
                       })}
@@ -1216,13 +1445,29 @@ export function TaskFormModal({
                     </div>
                     <button
                       type="button"
-                      onClick={() => setIsFilePickerOpen(true)}
-                      className="px-2.5 py-1 bg-[#FFCC00]/10 hover:bg-[#FFCC00]/20 text-[#FFCC00] border border-[#FFCC00]/30 rounded-lg text-xs font-bold transition-colors flex items-center gap-1 cursor-pointer"
+                      disabled={attachmentLoading}
+                      onClick={() => void handleOpenFilePicker()}
+                      className="px-2.5 py-1 bg-[#FFCC00]/10 hover:bg-[#FFCC00]/20 text-[#FFCC00] border border-[#FFCC00]/30 rounded-lg text-xs font-bold transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50"
                     >
                       <span className="material-symbols-outlined text-[16px]">add</span>
-                      Anexar do Cofre
+                      {attachmentLoading ? 'Preparando...' : 'Anexar do Cofre'}
                     </button>
                   </div>
+
+                  {attachmentSession?.isTempQuota && (
+                    <div className="p-2.5 bg-amber-500/15 border border-amber-500/40 text-amber-200 rounded-xl text-[11px] flex items-start gap-2">
+                      <span className="material-symbols-outlined text-[15px] text-amber-400 shrink-0 mt-0.5">schedule</span>
+                      <span>
+                        Conta aguardando aprovação: você tem até 10 MB temporários apenas para anexos de tarefas/anotações. Arquivos expiram automaticamente após 30 dias caso a conta não seja aprovada.
+                      </span>
+                    </div>
+                  )}
+
+                  {attachmentError && (
+                    <div className="p-2 bg-[#db4437]/15 border border-[#db4437]/40 text-[#ff8a80] rounded-lg text-[11px]">
+                      {attachmentError}
+                    </div>
+                  )}
 
                   {(() => {
                     const currentId = formData.id;
@@ -1231,6 +1476,7 @@ export function TaskFormModal({
                         (currentId && Array.isArray(f.linked_task_ids) && f.linked_task_ids.includes(currentId)) ||
                         (currentId && f.linked_task_id === currentId)
                     );
+                    const activeReadTicket = attachmentSession?.ticket || vaultTicket || activeTicket || '';
 
                     if (linkedFiles.length === 0) {
                       return <p className="text-[11px] text-fg-muted">Nenhum arquivo do cofre anexado a esta tarefa.</p>;
@@ -1238,38 +1484,73 @@ export function TaskFormModal({
 
                     return (
                       <div className="space-y-1.5 max-h-32 overflow-y-auto">
-                        {linkedFiles.map((file) => (
-                          <div
-                            key={file.id}
-                            className="flex items-center justify-between p-2 rounded-lg bg-app border border-border-subtle text-xs"
-                          >
-                            <span className="truncate text-white">{file.filename}</span>
-                            <button
-                              type="button"
-                              disabled={unlinkingFile === file.id}
-                              onClick={async () => {
-                                if (!currentId) return;
-                                setUnlinkingFile(file.id);
-                                try {
-                                  await updateFileEcosystemLinksAction({
-                                    relativePath: file.relative_path,
-                                    filename: file.filename,
-                                    mimeType: file.mime_type,
-                                    sizeBytes: file.size_bytes,
-                                    patch: { removeTaskIds: [currentId] },
-                                  });
-                                  onFilesUpdated?.();
-                                } finally {
-                                  setUnlinkingFile(null);
-                                }
-                              }}
-                              className="text-fg-muted hover:text-[#db4437] transition-colors"
-                              title="Desvincular"
+                        {linkedFiles.map((file) => {
+                          const streamUrl = activeReadTicket
+                            ? buildTenantStreamUrl(file.relative_path, activeReadTicket, { serverUrl: attachmentSession?.serverUrl })
+                            : '';
+                          const downloadUrl = activeReadTicket
+                            ? buildTenantStreamUrl(file.relative_path, activeReadTicket, { serverUrl: attachmentSession?.serverUrl, download: true })
+                            : '';
+                          return (
+                            <div
+                              key={file.id}
+                              className="flex items-center justify-between gap-2 p-2 rounded-lg bg-app border border-border-subtle text-xs"
                             >
-                              <span className="material-symbols-outlined text-[16px]">link_off</span>
-                            </button>
-                          </div>
-                        ))}
+                              <span className="truncate text-white flex-1">{file.filename}</span>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {streamUrl && (
+                                  <a
+                                    href={streamUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-fg-muted hover:text-accent-primary transition-colors p-0.5"
+                                    title="Abrir / Visualizar"
+                                  >
+                                    <span className="material-symbols-outlined text-[16px]">open_in_new</span>
+                                  </a>
+                                )}
+                                {downloadUrl && (
+                                  <a
+                                    href={downloadUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-fg-muted hover:text-fg transition-colors p-0.5"
+                                    title="Baixar arquivo"
+                                  >
+                                    <span className="material-symbols-outlined text-[16px]">download</span>
+                                  </a>
+                                )}
+                                {(attachmentSession?.canWrite !== false) && (
+                                  <button
+                                    type="button"
+                                    disabled={unlinkingFile === file.id}
+                                    onClick={async () => {
+                                      if (!currentId) return;
+                                      setUnlinkingFile(file.id);
+                                      try {
+                                        await updateFileEcosystemLinksAction({
+                                          relativePath: file.relative_path,
+                                          filename: file.filename,
+                                          mimeType: file.mime_type,
+                                          sizeBytes: file.size_bytes,
+                                          organizationId: effectiveOrgId,
+                                          patch: { removeTaskIds: [currentId] },
+                                        });
+                                        onFilesUpdated?.();
+                                      } finally {
+                                        setUnlinkingFile(null);
+                                      }
+                                    }}
+                                    className="text-fg-muted hover:text-[#db4437] transition-colors p-0.5"
+                                    title="Desvincular"
+                                  >
+                                    <span className="material-symbols-outlined text-[16px]">link_off</span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
                     );
                   })()}
@@ -1319,7 +1600,7 @@ export function TaskFormModal({
               </label>
             )}
             <div className="flex gap-4">
-              <button type="button" onClick={onClose} disabled={loading} className="px-6 py-2 border border-border-subtle text-fg rounded-md hover:bg-surface-hover text-sm font-semibold transition-colors cursor-pointer">Cancelar</button>
+              <button type="button" onClick={() => void handleCancelClose()} disabled={loading} className="px-6 py-2 border border-border-subtle text-fg rounded-md hover:bg-surface-hover text-sm font-semibold transition-colors cursor-pointer">Cancelar</button>
               <button type="submit" disabled={loading} className="px-6 py-2 bg-[#FFCC00] text-black rounded-md hover:bg-[#e6b800] text-sm font-bold transition-colors shadow-sm disabled:opacity-50">
                 {loading ? 'Salvando...' : 'Salvar Tarefa'}
               </button>
@@ -1333,9 +1614,25 @@ export function TaskFormModal({
         <TaskFilePickerModal
           isOpen={isFilePickerOpen}
           onClose={() => setIsFilePickerOpen(false)}
-          taskId={formData.id || task?.id || ''}
+          taskId={effectiveTaskId}
           taskTitle={formData.nome || task?.nome || 'Tarefa'}
-          ticket={activeTicket || vaultTicket || ''}
+          ticket={attachmentSession?.ticket || vaultTicket || activeTicket || ''}
+          serverUrl={attachmentSession?.serverUrl}
+          prefix={attachmentSession?.prefix}
+          isTempQuota={attachmentSession?.isTempQuota}
+          quotaLimitBytes={attachmentSession?.quotaLimitBytes}
+          canWrite={attachmentSession?.canWrite ?? true}
+          organizationId={effectiveOrgId}
+          onUploadedPaths={(paths) => {
+            if (!task?.id && paths.length > 0) {
+              setDraftUploadedPaths((prev) => Array.from(new Set([...prev, ...paths])));
+            }
+          }}
+          onFilesPicked={(paths) => {
+            if (!task?.id && paths.length > 0) {
+              setDraftUploadedPaths((prev) => Array.from(new Set([...prev, ...paths])));
+            }
+          }}
           onLinkedUpdated={() => {
             onFilesUpdated?.();
           }}

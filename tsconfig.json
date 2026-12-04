@@ -39,6 +39,7 @@
     "android/**",
     "desktop/**",
     "Aurtistic/**",
-    "public/sw.js"
+    "public/sw.js",
+    "scripts/tests/**"
   ]
 }

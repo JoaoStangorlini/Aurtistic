@@ -5,6 +5,7 @@ import { redirect } from 'next/navigation';
 import { issueUserStorageSession } from '@/lib/edge-ticket';
 import { getUserOrganizationsAction } from '@/app/(dashboard)/organizacoes/actions';
 import { PRIMARY_ADMIN_UUID } from '@/lib/portfolio-catalog';
+import { isUuid } from '@/lib/validators';
 import { UserVaultWorkspace } from '@/components/servidor/UserVaultWorkspace';
 
 export const dynamic = 'force-dynamic';
@@ -12,11 +13,13 @@ export const dynamic = 'force-dynamic';
 export default async function StudioPage({
   searchParams,
 }: {
-  searchParams?: Promise<{ org?: string; ticket?: string; embed?: string; folder?: string }>;
+  searchParams?: Promise<{ org?: string; ticket?: string; embed?: string; folder?: string; projectId?: string }>;
 }) {
   const resolvedParams = searchParams ? await searchParams : {};
   const queryOrg = resolvedParams?.org;
   const queryTicket = resolvedParams?.ticket;
+  const queryProjectId =
+    resolvedParams?.projectId && isUuid(resolvedParams.projectId) ? resolvedParams.projectId : null;
   const queryFolder = resolvedParams?.folder
     ? String(resolvedParams.folder).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
     : '';
@@ -305,6 +308,7 @@ export default async function StudioPage({
         userAvatarUrl={userAvatarUrl}
         initialOrgId={initialOrgId}
         initialFolder={queryFolder}
+        {...({ initialProjectId: queryProjectId } as Record<string, unknown>)}
       />
     </div>
   );

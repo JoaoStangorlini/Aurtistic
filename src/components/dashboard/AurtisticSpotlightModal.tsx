@@ -39,6 +39,7 @@ const CATEGORY_META: Record<GlobalSearchCategory, { label: string; icon: string 
   project: { label: 'Projeto', icon: 'view_kanban' },
   folder: { label: 'Pasta', icon: 'folder' },
   vault_entry: { label: 'Cofre', icon: 'folder_special' },
+  notebook_entry: { label: 'Caderno', icon: 'menu_book' },
 };
 
 export function AurtisticSpotlightModal({
@@ -57,12 +58,13 @@ export function AurtisticSpotlightModal({
     project: GlobalSearchResultItem[];
     folder: GlobalSearchResultItem[];
     vault_entry: GlobalSearchResultItem[];
-  }>({ task: [], project: [], folder: [], vault_entry: [] });
+    notebook_entry: GlobalSearchResultItem[];
+  }>({ task: [], project: [], folder: [], vault_entry: [], notebook_entry: [] });
 
   useEffect(() => {
     if (!isOpen) {
       setQuery('');
-      setRemoteResults({ task: [], project: [], folder: [], vault_entry: [] });
+      setRemoteResults({ task: [], project: [], folder: [], vault_entry: [], notebook_entry: [] });
       return;
     }
     let cancelled = false;
@@ -80,7 +82,7 @@ export function AurtisticSpotlightModal({
     if (!isOpen) return;
     const trimmed = query.trim();
     if (!trimmed) {
-      setRemoteResults({ task: [], project: [], folder: [], vault_entry: [] });
+      setRemoteResults({ task: [], project: [], folder: [], vault_entry: [], notebook_entry: [] });
       setSearching(false);
       return;
     }
@@ -124,6 +126,7 @@ export function AurtisticSpotlightModal({
       ...remoteResults.project,
       ...remoteResults.folder,
       ...remoteResults.vault_entry,
+      ...remoteResults.notebook_entry,
     ],
     [remoteResults]
   );
@@ -196,7 +199,7 @@ export function AurtisticSpotlightModal({
 
         <div className="max-h-[26rem] overflow-y-auto p-2 space-y-3">
           {query.trim().length > 0 &&
-            (['task', 'project', 'folder', 'vault_entry'] as GlobalSearchCategory[]).map((cat) => {
+            (['task', 'project', 'folder', 'vault_entry', 'notebook_entry'] as GlobalSearchCategory[]).map((cat) => {
               const items = remoteResults[cat];
               if (items.length === 0) return null;
               const meta = CATEGORY_META[cat];

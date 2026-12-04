@@ -71,6 +71,7 @@ prepare_staging() {
   local staging="$1"
   mkdir -p "$staging"
   cp "$SERVER_DIR/package.json" "$SERVER_DIR/server.js" "$staging/"
+  [ -f "$SERVER_DIR/portignore.js" ] && cp "$SERVER_DIR/portignore.js" "$staging/"
   [ -f "$SERVER_DIR/.env.example" ] && cp "$SERVER_DIR/.env.example" "$staging/"
   [ -d "$SERVER_DIR/public" ] && cp -r "$SERVER_DIR/public" "$staging/"
   [ -d "$SERVER_DIR/lib" ] && cp -r "$SERVER_DIR/lib" "$staging/"
@@ -111,8 +112,9 @@ done
 
 if command -v node >/dev/null 2>&1; then
   node --check server.js
+  [ -f portignore.js ] && node --check portignore.js
   node --check public/app.js
-  echo "[OK] Validação sintática local (server.js & public/app.js) aprovada."
+  echo "[OK] Validação sintática local (server.js, portignore.js & public/app.js) aprovada."
 fi
 
 # 2. Resolução do modo de conexão (LAN vs Remoto HTTPS)
@@ -252,6 +254,7 @@ prepare_staging() {
   local staging="$1"
   mkdir -p "$staging"
   cp "$SERVER_DIR/package.json" "$SERVER_DIR/server.js" "$staging/"
+  [ -f "$SERVER_DIR/portignore.js" ] && cp "$SERVER_DIR/portignore.js" "$staging/"
   [ -f "$SERVER_DIR/.env.example" ] && cp "$SERVER_DIR/.env.example" "$staging/"
   [ -d "$SERVER_DIR/public" ] && cp -r "$SERVER_DIR/public" "$staging/"
   [ -d "$SERVER_DIR/lib" ] && cp -r "$SERVER_DIR/lib" "$staging/"

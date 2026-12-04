@@ -49,6 +49,7 @@ import type {
   StudioProjectFolder,
   StudioProjectPhase,
   StudioProjectSummary,
+  StudioProjectSummaryConfig,
   StudioProjectType,
   StudioPublishAuditEntry,
 } from '@/types/studio-projects';
@@ -1092,6 +1093,7 @@ export async function updateStudioProjectMetaAction(input: {
   skipPhases?: string[];
   linkedTaskId?: string | null;
   linkedGoalId?: string | null;
+  summaryConfig?: StudioProjectSummaryConfig | null;
 }): Promise<{
   ok: boolean;
   status?: number;
@@ -1182,6 +1184,7 @@ export async function updateStudioProjectMetaAction(input: {
     }
     if (input.linkedTaskId !== undefined) patch.linked_task_id = input.linkedTaskId || null;
     if (input.linkedGoalId !== undefined) patch.linked_goal_id = input.linkedGoalId || null;
+    if (input.summaryConfig !== undefined) patch.summary_config = input.summaryConfig ?? null;
 
     if (input.methodologyJson !== undefined) {
       const normalizedDoc = parseProjectMethodology({

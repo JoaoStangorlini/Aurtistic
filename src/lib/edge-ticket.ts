@@ -216,7 +216,10 @@ export async function issueOrganizationVaultSession(
   supabase: SupabaseClient,
   userId: string,
   organizationId: string,
-  options?: { unlockedPins?: string[] }
+  options?: {
+    unlockedPins?: string[];
+    taskAttachment?: { taskId: string; mode?: 'read' | 'write' };
+  }
 ): Promise<IssuedOrganizationStorageSession> {
   const { data: member } = await supabase
     .from('organization_members')
@@ -319,6 +322,21 @@ export async function issueOrganizationVaultSession(
   const usedBytes = org.storage_used_bytes || 0;
   const serverUrl = getEdgeStorageServerUrl();
 
+  let taskAttachmentPrefix: string | undefined;
+  let ticketReadOnly = !canWrite;
+  if (options?.taskAttachment?.taskId) {
+    const cleanTaskId = String(options.taskAttachment.taskId).trim();
+    if (!/^[a-zA-Z0-9_-]{3,80}$/.test(cleanTaskId)) {
+      throw new Error('[OrgVault] taskId inválido para anexo de tarefa.');
+    }
+    taskAttachmentPrefix = `.task-attachments/${cleanTaskId}`;
+    const mode = options.taskAttachment.mode || 'read';
+    if (mode === 'write' && !canWrite) {
+      throw new Error('[OrgVault] Sem permissão de escrita no Cofre da Organização.');
+    }
+    ticketReadOnly = mode === 'read' ? true : !canWrite;
+  }
+
   const vaultTicket = signEdgeTenantTicket({
     userId,
     role: isOrgAdmin ? 'admin' : 'member',
@@ -329,9 +347,16 @@ export async function issueOrganizationVaultSession(
     organizationId: org.id,
     orgSlug: org.slug,
     allowedOrgSlugs: [org.slug],
-    readOnly: !canWrite,
+    ...(taskAttachmentPrefix
+      ? {
+          allowedPrefix: taskAttachmentPrefix,
+          jailedPrefix: taskAttachmentPrefix,
+          allowDownload: true,
+        }
+      : {}),
+    readOnly: ticketReadOnly,
     unlockedPins: options?.unlockedPins,
-    ttlMs: VAULT_TICKET_TTL_MS,
+    ttlMs: ticketReadOnly ? MEDIA_READONLY_TICKET_TTL_MS : VAULT_TICKET_TTL_MS,
   });
 
   return {
@@ -349,6 +374,20 @@ export async function issueOrganizationVaultSession(
 export const VAULT_TICKET_TTL_MS = 15 * 60 * 1000;               // 15 min p/ escrita no cofre
 export const MEDIA_READONLY_TICKET_TTL_MS = 2 * 60 * 60 * 1000;  // 2h p/ stream 206 e galerias públicas
 export const DEFAULT_APPROVED_QUOTA_BYTES = 25 * 1024 * 1024 * 1024; // 25 GB padrão após aprovação
+export const TEMP_TASK_ATTACHMENT_QUOTA_BYTES = 10 * 1024 * 1024;   // 10 MB micro-quota p/ contas pending
+export const TEMP_TASK_ATTACHMENT_TTL_DAYS = 30;
+
+export type ExtendedTicketPurpose = TicketPurpose | 'task_temp_attachment';
+
+export function getPersonalTaskAttachmentPrefix(userId: string): string {
+  const cleanUserId = String(userId || '').trim();
+  return `.workspace-attachments/${cleanUserId}/`;
+}
+
+export function getOrgTaskAttachmentPrefix(taskId: string): string {
+  const cleanTaskId = String(taskId || '').trim();
+  return `.task-attachments/${cleanTaskId}/`;
+}
 
 export function computeEffectiveQuotaBytes(profile: UserStorageProfile): {
   isApprovedForStorage: boolean;
@@ -445,7 +484,7 @@ export function resolveEdgeHmacSecret(): string {
 export interface SignEdgeTicketOptions {
   userId: string;
   role?: StorageRole;
-  purpose?: TicketPurpose;
+  purpose?: ExtendedTicketPurpose;
   quotaLimitBytes?: number;
   usedBytes?: number;
   scopeType?: 'user' | 'org';
@@ -454,6 +493,7 @@ export interface SignEdgeTicketOptions {
   allowedOrgSlugs?: string[];
   allowedPrefix?: string;
   allowedPathPrefix?: string;
+  jailedPrefix?: string;
   /** Lista explícita de caminhos relativos permitidos quando purpose === 'public_media' */
   allowedPaths?: string[];
   readOnly?: boolean;
@@ -468,7 +508,7 @@ export function signEdgeTenantTicket(options: SignEdgeTicketOptions): SignedEdge
     throw new Error('[EdgeTicket] userId inválido.');
   }
 
-  const purpose: TicketPurpose = options.purpose || 'vault';
+  const purpose: ExtendedTicketPurpose = options.purpose || 'vault';
   const normalizedAllowedPaths = Array.isArray(options.allowedPaths)
     ? options.allowedPaths
         .map((p) => String(p || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, ''))
@@ -476,12 +516,19 @@ export function signEdgeTenantTicket(options: SignEdgeTicketOptions): SignedEdge
     : undefined;
 
   const resolvedAllowedPrefix = options.allowedPrefix || options.allowedPathPrefix;
+  const resolvedJailedPrefix = options.jailedPrefix
+    ? String(options.jailedPrefix).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+    : undefined;
+
   if (
     purpose === 'public_media' &&
     !resolvedAllowedPrefix &&
     (!normalizedAllowedPaths || normalizedAllowedPaths.length === 0)
   ) {
     throw new Error('[EdgeTicket] Escopo public_media exige allowedPaths ou allowedPrefix explícito.');
+  }
+  if (purpose === 'task_temp_attachment' && !resolvedJailedPrefix) {
+    throw new Error('[EdgeTicket] Escopo task_temp_attachment exige jailedPrefix explícito.');
   }
 
   const secret = resolveEdgeHmacSecret();
@@ -498,10 +545,10 @@ export function signEdgeTenantTicket(options: SignEdgeTicketOptions): SignedEdge
   const quotaLimitBytes = Math.max(0, Math.floor(options.quotaLimitBytes ?? 0));
   const usedBytes = Math.max(0, Math.floor(options.usedBytes ?? 0));
 
-  const payload: EdgeTenantTicketPayload = {
+  const payload: EdgeTenantTicketPayload & { jailedPrefix?: string } = {
     userId: cleanUserId,
     role,
-    purpose,
+    purpose: purpose as TicketPurpose,
     quotaLimitBytes,
     usedBytes,
     ...(options.scopeType ? { scopeType: options.scopeType } : {}),
@@ -513,6 +560,7 @@ export function signEdgeTenantTicket(options: SignEdgeTicketOptions): SignedEdge
       ? options.allowedOrgSlugs.map((s) => String(s).trim().toLowerCase()).filter(Boolean)
       : [],
     ...(resolvedAllowedPrefix ? { allowedPrefix: resolvedAllowedPrefix } : {}),
+    ...(resolvedJailedPrefix ? { jailedPrefix: resolvedJailedPrefix } : {}),
     ...(normalizedAllowedPaths ? { allowedPaths: normalizedAllowedPaths } : {}),
     ...(isReadOnly ? { readOnly: true } : {}),
     ...(options.allowDownload !== undefined ? { allowDownload: options.allowDownload } : {}),
@@ -533,9 +581,114 @@ export function signEdgeTenantTicket(options: SignEdgeTicketOptions): SignedEdge
     serverUrl: getEdgeStorageServerUrl(),
     userId: cleanUserId,
     role,
-    purpose,
+    purpose: purpose as TicketPurpose,
     quotaLimitBytes,
     usedBytes,
+  };
+}
+
+export interface IssuedTaskAttachmentTicket {
+  ticket: SignedEdgeTicket;
+  serverUrl: string;
+  prefix: string;
+  scopeType: 'user' | 'org';
+  isTempQuota: boolean;
+  quotaLimitBytes: number;
+  canWrite: boolean;
+}
+
+/**
+ * Emite ticket confinado para anexos de tarefas (pessoal ou organização).
+ * - Organização: `.task-attachments/<taskId>/` (write exige can_upload_org_vault ou admin; read para qualquer membro).
+ * - Pessoal (`approved`): `.workspace-attachments/<userId>/` com cota normal.
+ * - Pessoal (`pending`): `.workspace-attachments/<userId>/` com purpose `'task_temp_attachment'` e micro-quota de 10 MB.
+ */
+export async function issueTaskAttachmentTicket(
+  supabase: SupabaseClient,
+  userId: string,
+  options?: {
+    taskId?: string;
+    organizationId?: string | null;
+    mode?: 'read' | 'write';
+    unlockedPins?: string[];
+  }
+): Promise<IssuedTaskAttachmentTicket> {
+  const mode = options?.mode || 'write';
+
+  if (options?.organizationId) {
+    const cleanTaskId = String(options.taskId || '').trim();
+    if (!cleanTaskId || !/^[a-zA-Z0-9_-]{3,80}$/.test(cleanTaskId)) {
+      throw new Error('[TaskAttachment] taskId obrigatório e válido para anexo em Organização.');
+    }
+    const session = await issueOrganizationVaultSession(supabase, userId, options.organizationId, {
+      unlockedPins: options.unlockedPins,
+      taskAttachment: { taskId: cleanTaskId, mode },
+    });
+    return {
+      ticket: session.vaultTicket,
+      serverUrl: session.serverUrl,
+      prefix: getOrgTaskAttachmentPrefix(cleanTaskId),
+      scopeType: 'org',
+      isTempQuota: false,
+      quotaLimitBytes: session.effectiveQuotaBytes,
+      canWrite: mode === 'read' ? false : session.canWriteOrgVault,
+    };
+  }
+
+  const userSession = await issueUserStorageSession(supabase, userId, {
+    unlockedPins: options?.unlockedPins,
+  });
+  const canonicalPrefix = getPersonalTaskAttachmentPrefix(userId);
+  const jailedPrefix = canonicalPrefix.replace(/\/+$/, '');
+  const isReadOnly = mode === 'read';
+
+  if (userSession.isApprovedForStorage) {
+    const ticket = signEdgeTenantTicket({
+      userId,
+      role: userSession.profile.storage_role,
+      purpose: 'vault',
+      quotaLimitBytes: userSession.effectiveQuotaBytes,
+      usedBytes: userSession.profile.used_bytes || 0,
+      jailedPrefix,
+      allowedPrefix: jailedPrefix,
+      readOnly: isReadOnly,
+      allowDownload: true,
+      unlockedPins: options?.unlockedPins,
+      ttlMs: isReadOnly ? MEDIA_READONLY_TICKET_TTL_MS : VAULT_TICKET_TTL_MS,
+    });
+    return {
+      ticket,
+      serverUrl: userSession.serverUrl,
+      prefix: canonicalPrefix,
+      scopeType: 'user',
+      isTempQuota: false,
+      quotaLimitBytes: userSession.effectiveQuotaBytes,
+      canWrite: !isReadOnly,
+    };
+  }
+
+  const tempTicket = signEdgeTenantTicket({
+    userId,
+    role: userSession.profile.storage_role,
+    purpose: 'task_temp_attachment',
+    quotaLimitBytes: TEMP_TASK_ATTACHMENT_QUOTA_BYTES,
+    usedBytes: 0,
+    jailedPrefix,
+    allowedPrefix: jailedPrefix,
+    readOnly: isReadOnly,
+    allowDownload: true,
+    unlockedPins: options?.unlockedPins,
+    ttlMs: isReadOnly ? MEDIA_READONLY_TICKET_TTL_MS : VAULT_TICKET_TTL_MS,
+  });
+
+  return {
+    ticket: tempTicket,
+    serverUrl: userSession.serverUrl,
+    prefix: canonicalPrefix,
+    scopeType: 'user',
+    isTempQuota: true,
+    quotaLimitBytes: TEMP_TASK_ATTACHMENT_QUOTA_BYTES,
+    canWrite: !isReadOnly,
   };
 }
 

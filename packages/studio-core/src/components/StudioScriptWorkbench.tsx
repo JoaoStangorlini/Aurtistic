@@ -1,7 +1,7 @@
 // Este programa é um software livre (Licença AGPLv3)
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import type {
   StudioApprovalCapabilities,
@@ -25,6 +25,10 @@ const StudioBranchCompareModal = dynamic(
 const StudioRevisionHistoryDrawer = dynamic(
   () => import('./StudioRevisionHistoryDrawer').then((m) => m.StudioRevisionHistoryDrawer),
   { ssr: false }
+);
+
+const StudioAvScriptEditor = React.lazy(() =>
+  import('./StudioAvScriptEditor').then((m) => ({ default: m.StudioAvScriptEditor }))
 );
 
 const StudioWordDocEditor = dynamic(
@@ -63,6 +67,7 @@ import {
   parseProjectMethodology,
 } from '../lib/methodology-schema';
 import { computeLineDiff } from '../lib/text-diff';
+import { createEmptyAvScript, serializeAvScriptContent } from '../lib/av-script-schema';
 
 export interface StudioScriptWorkbenchProps {
   project: StudioProject;
@@ -445,13 +450,23 @@ export function StudioScriptWorkbench({
     setMode('edit');
   };
 
-  const handleCreateFileSubmit = async (rawPath: string) => {
+  const handleCreateFileSubmit = async (
+    rawPath: string,
+    docKindOverride?: StudioProjectDocument['doc_kind']
+  ) => {
     const clean = rawPath.trim();
     if (!clean) return;
+    const inferredKind =
+      docKindOverride || (clean.toLowerCase().endsWith('.av.json') ? 'script_av' : undefined);
     setBusy(true);
     const res = await adapter.docs.create({
       projectId: project.id,
       filePath: clean,
+      docKind: inferredKind,
+      initialContent:
+        inferredKind === 'script_av'
+          ? serializeAvScriptContent(createEmptyAvScript(clean))
+          : undefined,
     });
     setBusy(false);
     if (!res.ok) {
@@ -643,6 +658,7 @@ export function StudioScriptWorkbench({
     activeDoc?.doc_kind === 'roteiro' || activeDoc?.file_path.toLowerCase() === 'roteiro.md';
   const isActiveCaption =
     activeDoc?.doc_kind === 'legenda' || activeDoc?.file_path.toLowerCase() === 'legenda.md';
+  const isActiveAvScript = activeDoc?.doc_kind === 'script_av';
   const showLatexEditor = Boolean(
     isLatexFormat && activeDoc && activeBranch && isLatexFilePath(activeDoc.file_path)
   );
@@ -973,6 +989,20 @@ export function StudioScriptWorkbench({
                 >
                   + Arquivo
                 </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    void handleCreateFileSubmit(
+                      newFileName.trim() || `roteiro-av-${documents.length + 1}.av.json`,
+                      'script_av'
+                    )
+                  }
+                  className="px-2.5 py-1 rounded-lg border border-border-subtle font-bold cursor-pointer disabled:opacity-40 hover:bg-surface"
+                  title="Criar roteiro A/V tabular"
+                >
+                  + Roteiro A/V
+                </button>
               </form>
             )}
           </div>
@@ -1001,6 +1031,19 @@ export function StudioScriptWorkbench({
             className="px-3 py-1.5 rounded-lg bg-accent-primary text-on-accent-primary font-bold cursor-pointer disabled:opacity-45"
           >
             Criar
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void handleCreateFileSubmit(
+                newFileName.trim() || `roteiro-av-${documents.length + 1}.av.json`,
+                'script_av'
+              )
+            }
+            className="px-3 py-1.5 rounded-lg border border-border-subtle text-fg font-bold cursor-pointer disabled:opacity-45"
+          >
+            + Roteiro A/V
           </button>
         </form>
       )}
@@ -1213,6 +1256,37 @@ export function StudioScriptWorkbench({
               >
                 Histórico
               </button>
+              {activeDoc && activeDoc.doc_kind !== 'script_av' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const contentToExport =
+                      effectiveMode === 'edit' ? draftText : activeBranch.current_content;
+                    void import('../lib/script-pdf-exporter').then(({ exportTextScriptPdf }) =>
+                      exportTextScriptPdf({
+                        title: activeDoc.file_path || project.title,
+                        docKind: activeDoc.doc_kind,
+                        content: contentToExport,
+                        projectTitle: project.title,
+                        updatedAt: activeBranch.updated_at,
+                      })
+                    ).then((blob) => {
+                      if (typeof URL === 'undefined' || typeof document === 'undefined') return;
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `${(activeDoc.file_path || 'roteiro').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.pdf`;
+                      document.body.appendChild(a);
+                      a.click();
+                      document.body.removeChild(a);
+                      URL.revokeObjectURL(url);
+                    });
+                  }}
+                  className="px-2.5 py-1 rounded-lg border border-border-subtle text-fg-secondary hover:text-fg cursor-pointer"
+                >
+                  Exportar PDF
+                </button>
+              )}
             </div>
             <div className="flex items-center gap-1.5">
               {!activeBranch.is_main && activeBranch.status === 'open' && mainBranch && (
@@ -1309,8 +1383,40 @@ export function StudioScriptWorkbench({
 
           {isSimple && simplePreviewOpen ? (
             <div className="p-3.5 rounded-xl bg-app border border-border-subtle min-h-[280px]">
-              <StudioSafeMarkdownView markdown={draftText} enableLatex={false} />
+              {isActiveAvScript ? (
+                <Suspense
+                  fallback={
+                    <div className="min-h-[200px] flex items-center justify-center text-xs font-mono text-fg-muted animate-pulse">
+                      Carregando roteiro A/V...
+                    </div>
+                  }
+                >
+                  <StudioAvScriptEditor
+                    value={draftText}
+                    onChange={() => {}}
+                    readOnly={true}
+                    title={activeDoc?.file_path}
+                  />
+                </Suspense>
+              ) : (
+                <StudioSafeMarkdownView markdown={draftText} enableLatex={false} />
+              )}
             </div>
+          ) : isActiveAvScript ? (
+            <Suspense
+              fallback={
+                <div className="min-h-[260px] flex items-center justify-center text-xs font-mono text-fg-muted animate-pulse">
+                  Carregando editor de roteiro A/V...
+                </div>
+              }
+            >
+              <StudioAvScriptEditor
+                value={draftText}
+                onChange={handleDraftChange}
+                readOnly={activeBranch.status !== 'open'}
+                title={activeDoc?.file_path}
+              />
+            </Suspense>
           ) : (
             <StudioEngineErrorBoundary
               engineKind="word"
@@ -1359,6 +1465,21 @@ export function StudioScriptWorkbench({
             </div>
           )}
         </div>
+      ) : activeBranch && isActiveAvScript ? (
+        <Suspense
+          fallback={
+            <div className="min-h-[260px] flex items-center justify-center text-xs font-mono text-fg-muted animate-pulse">
+              Carregando roteiro A/V...
+            </div>
+          }
+        >
+          <StudioAvScriptEditor
+            value={activeBranch.current_content}
+            onChange={() => {}}
+            readOnly={true}
+            title={activeDoc?.file_path}
+          />
+        </Suspense>
       ) : activeBranch ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="rounded-xl border border-border-subtle bg-app p-2.5 font-mono space-y-1 max-h-96 overflow-y-auto">

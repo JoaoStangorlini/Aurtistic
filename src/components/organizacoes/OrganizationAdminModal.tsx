@@ -14,6 +14,7 @@ import { createOrganizationSubteamAction } from '@/app/(dashboard)/organizacoes/
 import { transferSubteamAssetsAndDeleteAction } from '@/app/(dashboard)/organizacoes/hierarchy-actions';
 import { ORG_DRIVE_PATHS } from '@/lib/studio/org-drive-paths';
 import { OrganizationHierarchyPanel } from './OrganizationHierarchyPanel';
+import { OrgNotebookPoliciesTab } from './OrgNotebookPoliciesTab';
 
 export interface OrganizationAdminModalProps {
   isOpen: boolean;
@@ -41,7 +42,7 @@ export function OrganizationAdminModal({
   onSubteamsUpdated,
 }: OrganizationAdminModalProps) {
   const effectiveOrg = currentOrg || organization;
-  const [activeTab, setActiveTab] = useState<'associar' | 'reatribuir' | 'categorias' | 'membros' | 'hierarquia' | 'lote'>('associar');
+  const [activeTab, setActiveTab] = useState<'associar' | 'reatribuir' | 'categorias' | 'membros' | 'hierarquia' | 'lote' | 'cadernos'>('associar');
   const [taskSearch, setTaskSearch] = useState('');
   const [nameMapping, setNameMapping] = useState<Record<string, string>>({});
   const [isProcessing, setIsProcessing] = useState(false);
@@ -315,6 +316,19 @@ export function OrganizationAdminModal({
           >
             <span className="material-symbols-outlined text-[16px]">account_tree</span>
             <span>Hierarquia &amp; Titularidade</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('cadernos')}
+            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-t-lg border-b-2 transition-colors cursor-pointer ${
+              activeTab === 'cadernos'
+                ? 'border-accent-primary text-accent-primary bg-surface'
+                : 'border-transparent text-fg-secondary hover:text-white'
+            }`}
+          >
+            <span className="material-symbols-outlined text-[16px]">menu_book</span>
+            <span>Cadernos</span>
           </button>
         </div>
 
@@ -839,6 +853,14 @@ export function OrganizationAdminModal({
           {activeTab === 'hierarquia' && (
             <OrganizationHierarchyPanel
               organization={effectiveOrg}
+              onStatusMessage={(msg) => setStatusMessage(msg)}
+            />
+          )}
+
+          {/* ABA 6: Cadernos (Políticas de Permissões) */}
+          {activeTab === 'cadernos' && (
+            <OrgNotebookPoliciesTab
+              organizationId={effectiveOrg.id}
               onStatusMessage={(msg) => setStatusMessage(msg)}
             />
           )}

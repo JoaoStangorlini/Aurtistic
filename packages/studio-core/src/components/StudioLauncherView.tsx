@@ -24,6 +24,10 @@ import {
 import { sanitizeCustomTemplate } from './studio-helpers';
 import { StudioOrgProjectsHub } from './StudioOrgProjectsHub';
 import { useStudioHostAdapter } from '../host-adapter';
+import {
+  mergeDimensionsWithOrganizations,
+  type DimensionOrganizationInput,
+} from '../lib/dimensions-helper';
 import type { StudioProjectSummary, StudioProjectType } from '../types/studio-projects';
 
 type LauncherSection = 'sugestao' | 'elaboracao' | 'criacao' | 'projects' | 'drafts' | 'continue';
@@ -111,6 +115,7 @@ export function StudioLauncherView({ orgSlug }: { orgSlug?: string | null }) {
   const [promotingDraft, setPromotingDraft] = useState<StudioDraft | null>(null);
 
   const [orgProjects, setOrgProjects] = useState<StudioProjectSummary[]>([]);
+  const [userOrganizations, setUserOrganizations] = useState<DimensionOrganizationInput[]>([]);
   const [quickTitle, setQuickTitle] = useState('');
   const [quickNotes, setQuickNotes] = useState('');
   const [quickType, setQuickType] = useState<StudioProjectType>('post');
@@ -178,6 +183,32 @@ export function StudioLauncherView({ orgSlug }: { orgSlug?: string | null }) {
       cancelled = true;
     };
   }, [isPersonal, organizationId, adapter]);
+
+  useEffect(() => {
+    if (!adapter.projects.listUserOrganizations) return;
+    let cancelled = false;
+    adapter.projects
+      .listUserOrganizations()
+      .then((orgs) => {
+        if (!cancelled && Array.isArray(orgs)) {
+          setUserOrganizations(orgs);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [adapter]);
+
+  const mergedOrgDimensions = useMemo(
+    () =>
+      mergeDimensionsWithOrganizations(
+        orgProjects.map((p) => p.dimensao || '').filter(Boolean),
+        userOrganizations
+      ),
+    [orgProjects, userOrganizations]
+  );
+  void mergedOrgDimensions;
 
   const allTemplates = [...localTemplates, ...serverTemplates];
 
@@ -1079,6 +1110,7 @@ export function StudioLauncherView({ orgSlug }: { orgSlug?: string | null }) {
                 <StudioOrgProjectsHub
                   organizationId={null}
                   orgSlug="personal"
+                  userOrganizations={userOrganizations}
                   promotingDraft={promotingDraft}
                   onClearPromotingDraft={() => setPromotingDraft(null)}
                 />
@@ -1357,6 +1389,7 @@ export function StudioLauncherView({ orgSlug }: { orgSlug?: string | null }) {
                   <StudioOrgProjectsHub
                     organizationId={organizationId}
                     orgSlug={effectiveSlug}
+                    userOrganizations={userOrganizations}
                     promotingDraft={promotingDraft}
                     onClearPromotingDraft={() => setPromotingDraft(null)}
                   />
@@ -1719,9 +1752,14 @@ export function StudioLauncherView({ orgSlug }: { orgSlug?: string | null }) {
         open={Boolean(transferSource)}
         source={transferSource}
         organizations={
-          organizationId && orgSlug
-            ? [{ id: organizationId, name: orgSlug, slug: orgSlug }]
-            : []
+          userOrganizations.length > 0
+            ? userOrganizations
+                .filter((o): o is DimensionOrganizationInput & { id: string; slug: string; name: string } =>
+                  Boolean(o.id && o.slug && o.name)
+                )
+            : organizationId && orgSlug
+              ? [{ id: organizationId, name: orgSlug, slug: orgSlug }]
+              : []
         }
         defaultOrgId={organizationId}
         availableProjects={orgProjects.map((p) => ({

@@ -1002,4 +1002,68 @@ export async function downloadTenantFileResumable(input: {
   };
 }
 
+export async function fetchTenantPortignoreDirect(input: {
+  dir?: string;
+  checkPaths?: string[];
+  ticket: string;
+  serverUrl?: string;
+}): Promise<{ ok: boolean; dir: string; content: string; ignoredMap: Record<string, boolean> }> {
+  const base = resolveClientEdgeServerUrl(input.serverUrl);
+  const params = new URLSearchParams();
+  if (input.dir) params.set('dir', input.dir);
+  if (input.checkPaths && input.checkPaths.length > 0) {
+    params.set('check', input.checkPaths.join(','));
+  }
+  const res = await fetch(`${base}/api/tenant/portignore?${params.toString()}`, {
+    method: 'GET',
+    headers: {
+      'x-tenant-ticket': input.ticket,
+    },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.error || 'Falha ao ler .portignore.');
+  }
+  return {
+    ok: true,
+    dir: String(data.dir || 'Portfolio'),
+    content: String(data.content || ''),
+    ignoredMap: (data.ignoredMap || {}) as Record<string, boolean>,
+  };
+}
+
+export async function updateTenantPortignoreDirect(input: {
+  dir: string;
+  content?: string;
+  toggleFolder?: string;
+  ignore?: boolean;
+  ticket: string;
+  serverUrl?: string;
+}): Promise<{ ok: boolean; dir: string; content: string }> {
+  const base = resolveClientEdgeServerUrl(input.serverUrl);
+  const res = await fetch(`${base}/api/tenant/portignore`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-tenant-ticket': input.ticket,
+    },
+    body: JSON.stringify({
+      dir: input.dir,
+      ...(input.content !== undefined ? { content: input.content } : {}),
+      ...(input.toggleFolder !== undefined
+        ? { toggleFolder: input.toggleFolder, ignore: input.ignore }
+        : {}),
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.error || 'Falha ao atualizar .portignore.');
+  }
+  return {
+    ok: true,
+    dir: String(data.dir || input.dir),
+    content: String(data.content || ''),
+  };
+}
+
 

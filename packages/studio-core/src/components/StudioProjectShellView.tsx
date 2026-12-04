@@ -1,7 +1,7 @@
 // Este programa é um software livre (Licença AGPLv3)
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { useStudio } from './StudioContext';
 import {
@@ -38,6 +38,17 @@ const StudioProjectDriveDrawer = dynamic(
   { ssr: false }
 );
 
+const StudioProjectShareModal = dynamic(
+  () => import('./StudioProjectShareModal').then((m) => m.StudioProjectShareModal),
+  { ssr: false }
+);
+
+const StudioProjectSummaryBuilder = lazy(() =>
+  import('./StudioProjectSummaryBuilder').then((m) => ({
+    default: m.StudioProjectSummaryBuilder,
+  }))
+);
+
 const StudioHubPostComposer = dynamic(
   () => import('./StudioHubPostComposer').then((m) => m.StudioHubPostComposer),
   {
@@ -65,7 +76,13 @@ import {
   useStudioHostAdapter,
   type StudioProjectDetailPayload,
 } from '../host-adapter';
-import type { StudioProject, StudioProjectPhase, StudioProjectType } from '../types/studio-projects';
+import type {
+  StudioProject,
+  StudioProjectPhase,
+  StudioProjectType,
+  StudioSharePart,
+} from '../types/studio-projects';
+import type { SummaryCardStats } from '../lib/summary-card-exporter';
 
 export function StudioProjectShellView() {
   const adapter = useStudioHostAdapter();
@@ -88,6 +105,9 @@ export function StudioProjectShellView() {
   const [currentUserId, setCurrentUserId] = useState<string | undefined>(undefined);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deletingProject, setDeletingProject] = useState(false);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [summaryModalOpen, setSummaryModalOpen] = useState(false);
+  const [activeShareUrl, setActiveShareUrl] = useState<string | null>(null);
 
   useEffect(() => {
     if (adapter.auth.currentUserId) {
@@ -136,6 +156,78 @@ export function StudioProjectShellView() {
   const handleProjectPatched = useCallback((updated: StudioProject) => {
     setDetail((prev) => (prev ? { ...prev, project: updated } : prev));
   }, []);
+
+  const refreshActiveShareUrl = useCallback(async (projectId: string) => {
+    if (!adapter.shares?.listShares) {
+      setActiveShareUrl(null);
+      return;
+    }
+    try {
+      const res = await adapter.shares.listShares(projectId);
+      if (!res.ok) return;
+      const now = Date.now();
+      const firstActive = (res.shares || []).find(
+        (s) => !s.revoked_at && (!s.expires_at || new Date(s.expires_at).getTime() > now)
+      );
+      if (firstActive?.token) {
+        const origin = typeof window !== 'undefined' ? window.location.origin : '';
+        setActiveShareUrl(`${origin}/studio/share/${firstActive.token}`);
+      } else {
+        setActiveShareUrl(null);
+      }
+    } catch {
+      // ignore share lookup failure
+    }
+  }, [adapter.shares]);
+
+  const summaryStats = useMemo<SummaryCardStats>(() => {
+    const docs = detail?.documents || [];
+    const branches = detail?.branches || [];
+    const comments = detail?.comments || [];
+    const slides = detail?.project?.canvas_payload?.slides || [];
+
+    let scriptWordsCount = 0;
+    let avScenesCount = 0;
+    let avTotalDurationSec = 0;
+
+    for (const doc of docs) {
+      const mainBr = branches.find(
+        (b) => b.document_id === doc.id && b.is_main && b.status !== 'deleted'
+      );
+      const content = mainBr?.current_content || '';
+      if (!content) continue;
+      if (doc.doc_kind === 'script_av') {
+        try {
+          const parsed = JSON.parse(content) as {
+            scenes?: Array<{ durationSec?: number }>;
+          };
+          if (Array.isArray(parsed?.scenes)) {
+            avScenesCount += parsed.scenes.length;
+            for (const sc of parsed.scenes) {
+              if (typeof sc?.durationSec === 'number' && Number.isFinite(sc.durationSec)) {
+                avTotalDurationSec += sc.durationSec;
+              }
+            }
+          }
+        } catch {
+          // ignore invalid JSON
+        }
+      } else {
+        const words = content.trim().split(/\s+/).filter(Boolean);
+        scriptWordsCount += words.length;
+      }
+    }
+
+    return {
+      documentsCount: docs.length,
+      scriptWordsCount,
+      avScenesCount,
+      avTotalDurationSec,
+      canvasSlidesCount: Array.isArray(slides) ? slides.length : 0,
+      openCommentsCount: comments.filter((c) => !c.resolved_at).length,
+      openBranchesCount: branches.filter((b) => !b.is_main && b.status === 'open').length,
+    };
+  }, [detail]);
 
   if (!activeProjectId) return null;
 
@@ -266,9 +358,32 @@ export function StudioProjectShellView() {
           <span>Projetos</span>
         </button>
 
-        {/* Mobile (< md): Toggle de Modo + ações de responsável apenas no Modo Complexo */}
+        {/* Mobile (< md): Toggle de Modo + ações rápidas */}
         <div className="flex md:hidden items-center gap-1.5 flex-wrap justify-end">
           <StudioModeToggle />
+          {adapter.shares && (
+            <button
+              type="button"
+              onClick={() => setShareModalOpen(true)}
+              className="px-2 py-1.5 rounded-xl border border-border-subtle backdrop-card-inner text-[11px] font-semibold text-fg-secondary hover:text-fg cursor-pointer flex items-center gap-1"
+              title="Compartilhar projeto"
+            >
+              <span className="material-symbols-outlined text-[14px]">share</span>
+              <span>Compartilhar</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              void refreshActiveShareUrl(project.id);
+              setSummaryModalOpen(true);
+            }}
+            className="px-2 py-1.5 rounded-xl border border-border-subtle backdrop-card-inner text-[11px] font-semibold text-fg-secondary hover:text-fg cursor-pointer flex items-center gap-1"
+            title="Exportar Card Resumo (PNG/PDF)"
+          >
+            <span className="material-symbols-outlined text-[14px]">summarize</span>
+            <span>Resumo</span>
+          </button>
           {!isSimple && caps?.canArchiveProject && (
             <button
               type="button"
@@ -322,9 +437,32 @@ export function StudioProjectShellView() {
         </div>
       </div>
 
-      {/* Desktop (md+): Toggle Simples/Complexo dedicado dentro da Sidebar */}
-      <div className="hidden md:block pt-0.5">
+      {/* Desktop (md+): Toggle Simples/Complexo + Compartilhar + Resumo */}
+      <div className="hidden md:flex items-center gap-1.5 flex-wrap pt-0.5">
         <StudioModeToggle />
+        {adapter.shares && (
+          <button
+            type="button"
+            onClick={() => setShareModalOpen(true)}
+            className="px-2.5 py-1.5 rounded-xl border border-border-subtle backdrop-card-inner text-[11px] font-semibold text-fg-secondary hover:text-fg hover:border-accent-primary/50 cursor-pointer flex items-center gap-1"
+            title="Compartilhar projeto com link granular"
+          >
+            <span className="material-symbols-outlined text-[14px]">share</span>
+            <span>Compartilhar</span>
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            void refreshActiveShareUrl(project.id);
+            setSummaryModalOpen(true);
+          }}
+          className="px-2.5 py-1.5 rounded-xl border border-border-subtle backdrop-card-inner text-[11px] font-semibold text-fg-secondary hover:text-fg hover:border-accent-primary/50 cursor-pointer flex items-center gap-1"
+          title="Exportar Card Resumo (PNG/PDF)"
+        >
+          <span className="material-symbols-outlined text-[14px]">summarize</span>
+          <span>Resumo</span>
+        </button>
       </div>
     </div>
   );
@@ -753,6 +891,63 @@ export function StudioProjectShellView() {
         projectTitle={project.title}
         projectPhase={project.phase}
       />
+
+      <StudioProjectShareModal
+        isOpen={shareModalOpen}
+        projectId={project.id}
+        projectTitle={project.title}
+        initialAllowedParts={
+          (activeTab === 'sugestao'
+            ? ['summary']
+            : activeTab === 'elaboracao'
+              ? ['summary', 'script', 'script_av']
+              : activeTab === 'criacao'
+                ? ['canvas', 'video']
+                : ['summary', 'script', 'script_av', 'canvas', 'video']) as StudioSharePart[]
+        }
+        summaryBuilderProps={{
+          project,
+          organizationName: detail.organizationName ?? null,
+          stats: summaryStats,
+          shareUrl: activeShareUrl,
+        }}
+        onClose={() => {
+          setShareModalOpen(false);
+          void refreshActiveShareUrl(project.id);
+        }}
+      />
+
+      {summaryModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs animate-in fade-in"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Card Resumo do Projeto"
+          onClick={() => setSummaryModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-3xl max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <Suspense
+              fallback={
+                <div className="rounded-2xl border border-border-subtle bg-surface p-6 text-center text-xs text-fg-muted font-mono animate-pulse">
+                  Carregando construtor de resumo...
+                </div>
+              }
+            >
+              <StudioProjectSummaryBuilder
+                isOpen={summaryModalOpen}
+                project={project}
+                organizationName={detail.organizationName ?? null}
+                stats={summaryStats}
+                shareUrl={activeShareUrl}
+                onClose={() => setSummaryModalOpen(false)}
+              />
+            </Suspense>
+          </div>
+        </div>
+      )}
 
       {confirmDeleteOpen && (
         <div

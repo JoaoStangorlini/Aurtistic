@@ -21,12 +21,15 @@ import { buildTenantStreamUrl, buildTenantThumbUrl } from '@/lib/edge-urls';
 import {
   issueUserStorageSession,
   issueOrganizationVaultSession,
+  issueTaskAttachmentTicket,
+  getPersonalTaskAttachmentPrefix,
   computeEffectiveQuotaBytes,
   getEdgeStorageServerUrl,
   notifyEdgeWebdavCacheInvalidate,
   signEdgeTenantTicket,
   DEFAULT_ECOSYSTEM_ORGS_BY_ID,
   MEDIA_READONLY_TICKET_TTL_MS,
+  TEMP_TASK_ATTACHMENT_TTL_DAYS,
   VAULT_TICKET_TTL_MS,
 } from '@/lib/edge-ticket';
 import { hashShareOrFolderPin } from '@/lib/pin-scrypt';
@@ -175,6 +178,27 @@ export async function syncUserFileIndexAction(input: {
       else if (ext === 'md') mimeType = 'text/markdown';
     }
 
+    const isPersonalTaskAttachment =
+      !organizationId && relRes.data.startsWith(getPersonalTaskAttachmentPrefix(user.id));
+
+    let isTempTaskAttachment = false;
+    let tempExpiresAt: string | null = null;
+    if (isPersonalTaskAttachment) {
+      const { data: storageProf } = await supabase
+        .from('user_storage_profiles')
+        .select('approval_status, storage_role')
+        .eq('user_id', user.id)
+        .maybeSingle();
+      const isApproved =
+        storageProf?.storage_role === 'admin' || storageProf?.approval_status === 'approved';
+      if (!isApproved) {
+        isTempTaskAttachment = true;
+        tempExpiresAt = new Date(
+          Date.now() + TEMP_TASK_ATTACHMENT_TTL_DAYS * 24 * 60 * 60 * 1000
+        ).toISOString();
+      }
+    }
+
     const rowToUpsert: Record<string, unknown> = {
       user_id: user.id,
       organization_id: organizationId || null,
@@ -186,6 +210,9 @@ export async function syncUserFileIndexAction(input: {
       has_pin: Boolean(mutation.item.hasPin),
       linked_task_ids: mergedTaskIds,
       linked_task_id: mergedTaskIds[0] || null,
+      ...(isPersonalTaskAttachment
+        ? { is_temp_task_attachment: isTempTaskAttachment, expires_at: tempExpiresAt }
+        : {}),
       show_in_portfolio: isPortfolioItem ? true : (existing?.show_in_portfolio ?? false),
       visibility: isPortfolioItem ? 'public' : (existing?.visibility ?? 'private'),
       album: existing?.album || derivedAlbum,
@@ -791,6 +818,7 @@ export async function updateStoragePublicSlugAction(rawSlug: string) {
 export async function refreshOrganizationTicketAction(input: {
   organizationId: string;
   unlockedPins?: string[];
+  taskAttachment?: { taskId: string; mode?: 'read' | 'write' };
 }) {
   const supabase = await createClient();
   const {
@@ -804,12 +832,121 @@ export async function refreshOrganizationTicketAction(input: {
       supabase,
       user.id,
       input.organizationId,
-      { unlockedPins: input.unlockedPins }
+      { unlockedPins: input.unlockedPins, taskAttachment: input.taskAttachment }
     );
     return { ok: true, session };
   } catch (err: unknown) {
     return { ok: false, error: err instanceof Error ? err.message : 'Falha ao emitir ticket de organização.' };
   }
+}
+
+/**
+ * Emite ticket confinado para upload/leitura de anexos de tarefa:
+ * - Organização: `.task-attachments/<taskId>/` (write exige can_upload_org_vault/admin; read p/ qualquer membro)
+ * - Pessoal (`pending`): `.workspace-attachments/<userId>/` com micro-quota 10 MB / 30 dias (`task_temp_attachment`)
+ * - Pessoal (`approved`): `.workspace-attachments/<userId>/` com cota normal do usuário
+ */
+export async function issueTaskAttachmentTicketAction(input?: {
+  taskId?: string;
+  organizationId?: string | null;
+  mode?: 'read' | 'write';
+  unlockedPins?: string[];
+}) {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false as const, error: 'Não autenticado.' };
+  if (input?.organizationId && !isUuid(input.organizationId)) {
+    return { ok: false as const, error: 'ID de organização inválido.' };
+  }
+
+  try {
+    const issued = await issueTaskAttachmentTicket(supabase, user.id, {
+      taskId: input?.taskId,
+      organizationId: input?.organizationId || null,
+      mode: input?.mode || 'write',
+      unlockedPins: input?.unlockedPins,
+    });
+    return { ok: true as const, ...issued };
+  } catch (err: unknown) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : 'Falha ao emitir ticket de anexo de tarefa.',
+    };
+  }
+}
+
+/**
+ * Remove anexos órfãos de rascunho de tarefa (não vinculados a nenhuma tarefa) do índice e do Edge Server.
+ */
+export async function cleanupOrphanTaskAttachmentsAction(input: {
+  relativePaths: string[];
+  organizationId?: string | null;
+  taskId?: string;
+}) {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false as const, error: 'Não autenticado.' };
+  if (input.organizationId && !isUuid(input.organizationId)) {
+    return { ok: false as const, error: 'ID de organização inválido.' };
+  }
+
+  const allowedPrefix = input.organizationId
+    ? `.task-attachments/${String(input.taskId || '').trim()}/`
+    : getPersonalTaskAttachmentPrefix(user.id);
+
+  const cleanPaths = (input.relativePaths || [])
+    .map((p) => sanitizeRelativeTenantPath(p, { allowEmpty: false }))
+    .filter((r): r is { ok: true; data: string } => r.ok && r.data.startsWith(allowedPrefix))
+    .map((r) => r.data);
+
+  if (cleanPaths.length === 0) {
+    return { ok: true as const, removed: 0 };
+  }
+
+  let writeSession: Awaited<ReturnType<typeof issueTaskAttachmentTicket>> | null = null;
+  try {
+    writeSession = await issueTaskAttachmentTicket(supabase, user.id, {
+      taskId: input.taskId,
+      organizationId: input.organizationId || null,
+      mode: 'write',
+    });
+  } catch {
+    writeSession = null;
+  }
+
+  let removed = 0;
+  for (const relPath of cleanPaths) {
+    let delQuery = supabase
+      .from('user_files_index')
+      .delete()
+      .eq('relative_path', relPath)
+      .is('linked_task_id', null);
+
+    if (input.organizationId) {
+      delQuery = delQuery.eq('organization_id', input.organizationId);
+    } else {
+      delQuery = delQuery.eq('user_id', user.id).is('organization_id', null);
+    }
+    await delQuery;
+
+    if (writeSession && writeSession.canWrite) {
+      const resp = await fetch(
+        `${writeSession.serverUrl}/api/tenant/entry?path=${encodeURIComponent(relPath)}`,
+        {
+          method: 'DELETE',
+          headers: { 'x-tenant-ticket': writeSession.ticket.ticket },
+          signal: AbortSignal.timeout(4000),
+        }
+      ).catch(() => null);
+      if (resp && resp.ok) removed += 1;
+    }
+  }
+
+  return { ok: true as const, removed };
 }
 
 /**

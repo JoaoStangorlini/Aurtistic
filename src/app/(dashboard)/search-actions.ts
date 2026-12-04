@@ -24,7 +24,7 @@ export async function globalSearchAction(rawQuery: string): Promise<GlobalSearch
     query,
     tagFilters,
     textQuery,
-    results: { task: [], project: [], folder: [], vault_entry: [] },
+    results: { task: [], project: [], folder: [], vault_entry: [], notebook_entry: [] },
     suggestedTags: [],
   };
 
@@ -156,11 +156,15 @@ export async function globalSearchAction(rawQuery: string): Promise<GlobalSearch
 
   const { data: rawLinks } = await linksQuery;
   const entityTagsMap = new Map<string, CompactTag[]>();
-  const taggedIdsByType: Record<'task' | 'project' | 'folder' | 'vault_entry', Set<string>> = {
+  const taggedIdsByType: Record<
+    'task' | 'project' | 'folder' | 'vault_entry' | 'notebook_entry',
+    Set<string>
+  > = {
     task: new Set(),
     project: new Set(),
     folder: new Set(),
     vault_entry: new Set(),
+    notebook_entry: new Set(),
   };
   const vaultLinksForSearch: Array<{
     entity_id: string;
@@ -172,7 +176,7 @@ export async function globalSearchAction(rawQuery: string): Promise<GlobalSearch
 
   for (const row of rawLinks || []) {
     if (!isScopeAuthorized(user.id, authorizedOrgIds, row.organization_id, row.owner_user_id)) continue;
-    const et = row.entity_type as 'task' | 'project' | 'folder' | 'vault_entry';
+    const et = row.entity_type as 'task' | 'project' | 'folder' | 'vault_entry' | 'notebook_entry';
     const eid = String(row.entity_id);
     taggedIdsByType[et]?.add(eid);
 
@@ -282,11 +286,37 @@ export async function globalSearchAction(rawQuery: string): Promise<GlobalSearch
     return q;
   })();
 
-  const [taskRes, projectRes, folderRes, vaultIndexRes] = await Promise.all([
+  // Notebook Entries
+  const notebookEntryScopeFilter =
+    orgIdList.length > 0
+      ? `and(organization_id.is.null,author_user_id.eq.${user.id}),organization_id.in.(${orgIdList.join(',')})`
+      : `and(organization_id.is.null,author_user_id.eq.${user.id})`;
+
+  const notebookEntryPromise = (() => {
+    if (hasTagFilter && taggedIdsByType.notebook_entry.size === 0) return Promise.resolve({ data: [] });
+    let q = supabase
+      .from('notebook_entries')
+      .select(
+        'id, notebook_id, organization_id, author_user_id, title, content, entry_date, notebook:notebooks(id, title, organization_id, owner_user_id, deleted_at)'
+      )
+      .or(notebookEntryScopeFilter)
+      .is('deleted_at', null)
+      .order('entry_date', { ascending: false })
+      .limit(40);
+    if (hasTagFilter) {
+      q = q.in('id', Array.from(taggedIdsByType.notebook_entry));
+    } else if (likePattern) {
+      q = q.or(`title.ilike.${likePattern},content.ilike.${likePattern}`);
+    }
+    return q;
+  })();
+
+  const [taskRes, projectRes, folderRes, vaultIndexRes, notebookEntryRes] = await Promise.all([
     taskPromise,
     projectPromise,
     folderPromise,
     vaultIndexPromise,
+    notebookEntryPromise,
   ]);
 
   // 6. Monta resultados filtrados e enriquecidos
@@ -431,6 +461,41 @@ export async function globalSearchAction(rawQuery: string): Promise<GlobalSearch
     }
   }
 
+  const notebookEntryResults: GlobalSearchResultItem[] = [];
+  for (const ne of notebookEntryRes.data || []) {
+    const nbRaw = Array.isArray(ne.notebook) ? ne.notebook[0] : ne.notebook;
+    if (!nbRaw || nbRaw.deleted_at) continue;
+    const ownerOrAuthor = nbRaw.owner_user_id || ne.author_user_id;
+    if (!isScopeAuthorized(user.id, authorizedOrgIds, ne.organization_id, ownerOrAuthor)) {
+      continue;
+    }
+    if (
+      textLower &&
+      !String(ne.title || '').toLowerCase().includes(textLower) &&
+      !String(ne.content || '').toLowerCase().includes(textLower)
+    ) {
+      continue;
+    }
+    const orgId = ne.organization_id ? String(ne.organization_id) : null;
+    const orgMeta = orgId ? orgMetaById.get(orgId) : null;
+    const notebookTitle = nbRaw.title ? String(nbRaw.title) : 'Caderno';
+    const dateLabel = ne.entry_date ? String(ne.entry_date) : '';
+    notebookEntryResults.push({
+      id: String(ne.id),
+      category: 'notebook_entry',
+      categoryLabel: 'Caderno',
+      title: String(ne.title || 'Registro'),
+      subtitle: dateLabel ? `${notebookTitle} • ${dateLabel}` : notebookTitle,
+      href: orgId
+        ? `/labdiv?org=${encodeURIComponent(orgMeta?.slug || orgId)}&view=cadernos&notebookId=${encodeURIComponent(String(ne.notebook_id))}&entryId=${encodeURIComponent(String(ne.id))}`
+        : `/diarios?notebookId=${encodeURIComponent(String(ne.notebook_id))}&entryId=${encodeURIComponent(String(ne.id))}`,
+      scopeType: orgId ? 'org' : 'personal',
+      scopeLabel: orgMeta?.name || 'Pessoal',
+      organizationId: orgId,
+      tags: entityTagsMap.get(`notebook_entry:${ne.id}`) || [],
+    });
+  }
+
   return {
     ok: true,
     query,
@@ -441,6 +506,7 @@ export async function globalSearchAction(rawQuery: string): Promise<GlobalSearch
       project: projectResults.slice(0, 10),
       folder: folderResults.slice(0, 10),
       vault_entry: Array.from(vaultResultsMap.values()).slice(0, 10),
+      notebook_entry: notebookEntryResults.slice(0, 10),
     },
     suggestedTags: emptyResult.suggestedTags,
   };

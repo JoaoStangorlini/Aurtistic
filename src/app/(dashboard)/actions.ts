@@ -3,7 +3,7 @@
 
 import { createClient } from '@/utils/supabase/server';
 import { revalidatePath } from 'next/cache';
-import { Task, TaskColumn, AgendaEvent } from '@/types';
+import { Task, TaskColumn, TaskColumnOption, AgendaEvent, AdvancedSettings } from '@/types';
 import type { StudioProjectType } from '@/types/studio-projects';
 import {
   signEdgeTenantTicket,
@@ -13,20 +13,34 @@ import {
 } from '@/lib/edge-ticket';
 import { buildTenantZipUrl } from '@/lib/edge-urls';
 
-export async function updateTaskOrders(updates: { id: string, ordem_manual: number }[]) {
-  const supabase = await createClient();
-  
-  // Executar os updates individualmente
-  for (const update of updates) {
-    const { error } = await supabase
-      .from('tasks')
-      .update({ ordem_manual: update.ordem_manual })
-      .eq('id', update.id);
-      
-    if (error) {
-      console.error("Erro ao atualizar ordem:", error);
-      throw new Error(error.message);
+function toFriendlyTaskError(error: { code?: string; message?: string }): Error {
+  if (error.code === '22023') {
+    const msg = (error.message || '').toLowerCase();
+    if (msg.includes('ciclo') || msg.includes('si mesma')) {
+      return new Error('Não é possível criar um ciclo na hierarquia de subtarefas.');
     }
+    return new Error('Limite máximo de 5 níveis de subtarefas atingido.');
+  }
+  return new Error(error.message || 'Erro ao salvar tarefa.');
+}
+
+export async function updateTaskOrders(updates: { id: string, ordem_manual: number }[]) {
+  if (!updates || updates.length === 0) return;
+  const supabase = await createClient();
+
+  const results = await Promise.all(
+    updates.map((update) =>
+      supabase
+        .from('tasks')
+        .update({ ordem_manual: update.ordem_manual })
+        .eq('id', update.id)
+    )
+  );
+
+  const failed = results.find((r) => r.error);
+  if (failed?.error) {
+    console.error("Erro ao atualizar ordem:", failed.error);
+    throw new Error(failed.error.message);
   }
 }
 
@@ -106,9 +120,9 @@ export async function saveTask(taskData: Partial<Task>) {
         console.warn('saveTask upsert: foreign key constraint on organization_id failed, retrying with organization_id = null');
         const fallbackData = { ...dataToSave, organization_id: null };
         const { error: retryError } = await supabase.from('tasks').upsert(fallbackData, { onConflict: 'id' });
-        if (retryError) throw new Error(retryError.message);
+        if (retryError) throw toFriendlyTaskError(retryError);
       } else {
-        throw new Error(error.message);
+        throw toFriendlyTaskError(error);
       }
     }
 
@@ -169,9 +183,9 @@ export async function saveTask(taskData: Partial<Task>) {
         console.warn('saveTask insert: foreign key constraint on organization_id failed, retrying with organization_id = null');
         const fallbackData = { ...dataToSave, organization_id: null };
         const { error: retryError } = await supabase.from('tasks').insert([fallbackData]);
-        if (retryError) throw new Error(retryError.message);
+        if (retryError) throw toFriendlyTaskError(retryError);
       } else {
-        throw new Error(error.message);
+        throw toFriendlyTaskError(error);
       }
     }
   }
@@ -243,9 +257,9 @@ export async function saveTaskWithSubtasksAction(parentTask: Partial<Task>, subt
         console.warn('saveTaskWithSubtasksAction: foreign key constraint failed on subtasks, retrying with organization_id = null');
         const fallbackSubtasks = subtasksPayload.map((s) => ({ ...s, organization_id: null }));
         const { error: retryError } = await supabase.from('tasks').upsert(fallbackSubtasks, { onConflict: 'id' });
-        if (retryError) throw new Error(retryError.message);
+        if (retryError) throw toFriendlyTaskError(retryError);
       } else {
-        throw new Error(upsertError.message);
+        throw toFriendlyTaskError(upsertError);
       }
     }
   }
@@ -284,6 +298,7 @@ export async function toggleSubtaskCompletionAction(subtaskId: string, completed
 }
 
 export async function deleteTask(id: string) {
+  if (!id?.trim()) throw new Error('ID de tarefa inválido');
   const supabase = await createClient();
   const { error } = await supabase
     .from('tasks')
@@ -404,6 +419,99 @@ export async function saveTaskColumn(column: TaskColumn) {
   revalidatePath('/studio');
   revalidatePath('/labdiv');
   revalidatePath('/');
+}
+
+/**
+ * Adiciona uma nova opção inline a uma coluna de seleção (ex.: `dimensao`),
+ * deduplicando por `lower(trim(label))` para evitar duplicatas.
+ */
+export async function addTaskColumnOption(
+  columnKey: string,
+  option: { label: string; value?: string; color?: string }
+): Promise<{ ok: boolean; option: TaskColumnOption; column?: TaskColumn; error?: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) {
+    return { ok: false, option: { value: '', label: '' }, error: 'Not authenticated' };
+  }
+
+  const label = option.label.trim();
+  const value = (option.value || option.label).trim();
+  if (!label || !value) {
+    return { ok: false, option: { value: '', label: '' }, error: 'Empty option label' };
+  }
+
+  const { data: existingCol, error: fetchError } = await supabase
+    .from('task_columns')
+    .select('*')
+    .eq('key', columnKey)
+    .maybeSingle();
+
+  if (fetchError) {
+    return { ok: false, option: { value, label }, error: fetchError.message };
+  }
+
+  const normalizedTarget = label.toLowerCase();
+  const currentOptions: TaskColumnOption[] = Array.isArray(existingCol?.options)
+    ? (existingCol.options as TaskColumnOption[])
+    : [];
+
+  const duplicate = currentOptions.find(
+    (opt) => (opt.label || opt.value || '').trim().toLowerCase() === normalizedTarget
+  );
+  if (duplicate) {
+    return { ok: true, option: duplicate, column: existingCol as TaskColumn };
+  }
+
+  const newOption: TaskColumnOption = {
+    value,
+    label,
+    ...(option.color ? { color: option.color } : {}),
+  };
+
+  const nextOptions = [...currentOptions, newOption];
+
+  if (existingCol) {
+    const { data: updated, error: updateError } = await supabase
+      .from('task_columns')
+      .update({ options: nextOptions })
+      .eq('id', existingCol.id)
+      .select('*')
+      .single();
+
+    if (updateError) {
+      return { ok: false, option: newOption, error: updateError.message };
+    }
+
+    revalidatePath('/studio');
+    revalidatePath('/labdiv');
+    revalidatePath('/');
+    return { ok: true, option: newOption, column: updated as TaskColumn };
+  }
+
+  const { data: inserted, error: insertError } = await supabase
+    .from('task_columns')
+    .insert({
+      key: columnKey,
+      name: columnKey === 'dimensao' ? 'Dimensão' : columnKey,
+      type: 'select',
+      options: nextOptions,
+      is_native: true,
+      order_num: 0,
+    })
+    .select('*')
+    .single();
+
+  if (insertError) {
+    return { ok: false, option: newOption, error: insertError.message };
+  }
+
+  revalidatePath('/studio');
+  revalidatePath('/labdiv');
+  revalidatePath('/');
+  return { ok: true, option: newOption, column: inserted as TaskColumn };
 }
 
 export async function updateOptionNameCascade(columnKey: string, isNative: boolean, oldVal: string, newVal: string) {
@@ -843,7 +951,7 @@ export async function deleteEvent(eventId: string) {
   revalidatePath('/studio');
 }
 
-export async function updateAdvancedConfig(advancedSettings: any) {
+export async function updateAdvancedConfig(advancedSettings: Partial<AdvancedSettings> | Record<string, unknown>) {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error('Not authenticated');
@@ -855,9 +963,33 @@ export async function updateAdvancedConfig(advancedSettings: any) {
     .maybeSingle();
 
   const existingAdvanced = (profile?.features_config?.advanced_settings || {}) as Record<string, any>;
-  const fullAdvancedSettings = {
+  const inputAdvanced = (advancedSettings && typeof advancedSettings === 'object' ? advancedSettings : {}) as Record<string, any>;
+  const resolvedProgressMode =
+    inputAdvanced.subtask_progress_mode === 'direct' || inputAdvanced.subtask_progress_mode === 'recursive'
+      ? inputAdvanced.subtask_progress_mode
+      : existingAdvanced.subtask_progress_mode === 'direct' || existingAdvanced.subtask_progress_mode === 'recursive'
+        ? existingAdvanced.subtask_progress_mode
+        : 'recursive';
+
+  const fullAdvancedSettings: AdvancedSettings & {
+    enable_multilevel_subtasks?: boolean;
+    subtask_progress_mode?: 'recursive' | 'direct';
+  } = {
     ...existingAdvanced,
-    ...(advancedSettings && typeof advancedSettings === 'object' ? advancedSettings : {}),
+    ...inputAdvanced,
+    sort_selectors_by_usage:
+      typeof inputAdvanced.sort_selectors_by_usage === 'boolean'
+        ? inputAdvanced.sort_selectors_by_usage
+        : typeof existingAdvanced.sort_selectors_by_usage === 'boolean'
+          ? existingAdvanced.sort_selectors_by_usage
+          : true,
+    enable_multilevel_subtasks:
+      typeof inputAdvanced.enable_multilevel_subtasks === 'boolean'
+        ? inputAdvanced.enable_multilevel_subtasks
+        : typeof existingAdvanced.enable_multilevel_subtasks === 'boolean'
+          ? existingAdvanced.enable_multilevel_subtasks
+          : true,
+    subtask_progress_mode: resolvedProgressMode,
   };
 
   await mergeUserFeaturesConfigServer(supabase, user.id, {
@@ -865,6 +997,8 @@ export async function updateAdvancedConfig(advancedSettings: any) {
   });
 
   revalidatePath('/configuracoes-avancadas');
+  revalidatePath('/labdiv');
+  revalidatePath('/studio');
   revalidatePath('/');
 }
 

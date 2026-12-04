@@ -35,9 +35,11 @@ import {
   deleteTenantEntryDirect,
   emptyTenantTrashDirect,
   fetchTenantDirectory,
+  fetchTenantPortignoreDirect,
   fetchTenantTrashDirect,
   renameOrMoveTenantEntryDirect,
   restoreTenantTrashItemDirect,
+  updateTenantPortignoreDirect,
 } from '@/lib/edge-client';
 import {
   buildTenantStreamUrl,
@@ -804,6 +806,21 @@ export function UserVaultWorkspace({
   const [shareTitle, setShareTitle] = useState('');
   const [sharePin, setSharePin] = useState('');
   const [shareCreating, setShareCreating] = useState(false);
+  const [createdPinsByLinkId, setCreatedPinsByLinkId] = useState<Record<string, string>>({});
+  const [copiedShareId, setCopiedShareId] = useState<string | null>(null);
+  const [shareMessageTarget, setShareMessageTarget] = useState<ShareLinkRow | null>(null);
+  const [includePinInMessage, setIncludePinInMessage] = useState(false);
+  const [manualPinInput, setManualPinInput] = useState('');
+  const [copiedMessageSuccess, setCopiedMessageSuccess] = useState(false);
+
+  // .portignore (Portfólio)
+  const [portignoreMap, setPortignoreMap] = useState<Record<string, boolean>>({});
+  const [portignoreModal, setPortignoreModal] = useState<{
+    isOpen: boolean;
+    dir: string;
+    content: string;
+    saving: boolean;
+  }>({ isOpen: false, dir: 'Portfolio', content: '', saving: false });
 
   // Preview rápido de foto/áudio/vídeo
   const [previewEntry, setPreviewEntry] = useState<EdgeVaultEntry | null>(null);
@@ -1008,6 +1025,34 @@ export function UserVaultWorkspace({
   };
 
   const sortedFolders = useMemo(() => sortVaultFolders(folders, sortPref), [folders, sortPref]);
+
+  useEffect(() => {
+    const cleanCurr = (currentFolder || '').toLowerCase();
+    if (!activeTicket || !(cleanCurr === 'portfolio' || cleanCurr.startsWith('portfolio/'))) {
+      return;
+    }
+    const checkPaths = sortedFolders.map(
+      (f) => f.relativePath || (f as unknown as { path?: string })?.path || f.name
+    );
+    if (checkPaths.length === 0) return;
+
+    let cancelled = false;
+    fetchTenantPortignoreDirect({
+      dir: currentFolder || 'Portfolio',
+      checkPaths,
+      ticket: activeTicket,
+      serverUrl,
+    })
+      .then((res) => {
+        if (!cancelled) {
+          setPortignoreMap((prev) => ({ ...prev, ...res.ignoredMap }));
+        }
+      })
+      .catch(() => { });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentFolder, sortedFolders, activeTicket, serverUrl]);
   const sortedFiles = useMemo(() => {
     const enriched = files.map((f) => {
       const idx = indexedMap.get(f.relativePath);
@@ -2844,7 +2889,12 @@ export function UserVaultWorkspace({
       if (!res.ok) {
         setDirError(res.error || 'Erro ao criar link.');
       } else if (res.shareLink) {
-        setShareLinks((prev) => [res.shareLink as ShareLinkRow, ...prev]);
+        const createdLink = res.shareLink as ShareLinkRow;
+        const usedPin = sharePin.trim();
+        if (usedPin && createdLink.id) {
+          setCreatedPinsByLinkId((prev) => ({ ...prev, [createdLink.id]: usedPin }));
+        }
+        setShareLinks((prev) => [createdLink, ...prev]);
         setShareModalOpen(false);
         setShareTitle('');
         setSharePin('');
@@ -3020,6 +3070,29 @@ export function UserVaultWorkspace({
             </div>
           </div>
         )}
+
+        {/* Aviso de Criptografia & Privacidade (apenas áreas privadas do Cofre) */}
+        <div
+          role="status"
+          className="rounded-2xl border-2 border-emerald-500/45 bg-emerald-500/10 dark:bg-emerald-500/15 px-4 py-3 flex items-start gap-3 shadow-sm"
+        >
+          <div className="w-9 h-9 rounded-xl bg-emerald-600 dark:bg-emerald-500 text-white dark:text-slate-950 flex items-center justify-center shrink-0 shadow-sm">
+            <span className="material-symbols-outlined text-[20px]">verified_user</span>
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-900 dark:text-emerald-200">
+                Cofre Protegido com Criptografia Privada
+              </span>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-600/15 text-emerald-900 dark:bg-emerald-400/20 dark:text-emerald-200 border border-emerald-600/30 dark:border-emerald-400/30">
+                AES-256 &amp; Tickets HMAC
+              </span>
+            </div>
+            <p className="text-xs text-emerald-950/90 dark:text-emerald-100/90 mt-0.5 leading-relaxed">
+              Seus arquivos pessoais e pastas com PIN permanecem cifrados no seu espaço privado e nunca são expostos em links públicos ou portfólio sem sua autorização explícita.
+            </p>
+          </div>
+        </div>
       </div>
       )}
 
@@ -3989,6 +4062,15 @@ export function UserVaultWorkspace({
                                   ) : (
                                     'Pasta'
                                   )}
+                                  {portignoreMap[folderPath] && (
+                                    <span
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-[10px] font-semibold"
+                                      title="Oculta do portfólio público via .portignore"
+                                    >
+                                      <span className="material-symbols-outlined text-[11px]">visibility_off</span>
+                                      Ignorada no Portfólio
+                                    </span>
+                                  )}
                                 </div>
                               </div>
                             </div>
@@ -4686,20 +4768,51 @@ export function UserVaultWorkspace({
                     )}
                   </div>
 
-                  <div className="flex items-center justify-between pt-2 border-t border-border-subtle text-xs">
-                    <a
-                      href={`/s/${sl.token}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-[#FFCC00] hover:underline font-bold flex items-center gap-1"
-                    >
-                      <span className="material-symbols-outlined text-[16px]">open_in_new</span>
-                      /s/{sl.token}
-                    </a>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border-subtle text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <a
+                        href={`/s/${sl.token}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-1.5 rounded-lg bg-app border border-border-subtle text-[#FFCC00] hover:border-[#FFCC00]/50 font-bold inline-flex items-center gap-1"
+                      >
+                        <span className="material-symbols-outlined text-[15px]">open_in_new</span>
+                        <span>Abrir</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const url = `${window.location.origin}/s/${sl.token}`;
+                          void navigator.clipboard.writeText(url).then(() => {
+                            setCopiedShareId(sl.id);
+                            setTimeout(() => setCopiedShareId((curr) => (curr === sl.id ? null : curr)), 2000);
+                          });
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-app border border-border-subtle text-fg hover:bg-surface-hover font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <span className="material-symbols-outlined text-[15px] text-emerald-500">
+                          {copiedShareId === sl.id ? 'check' : 'content_copy'}
+                        </span>
+                        <span>{copiedShareId === sl.id ? 'Copiado!' : 'Copiar link'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShareMessageTarget(sl);
+                          setIncludePinInMessage(false);
+                          setManualPinInput(createdPinsByLinkId[sl.id] || '');
+                          setCopiedMessageSuccess(false);
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-accent-primary/15 border border-accent-primary/35 text-accent-primary hover:bg-accent-primary/25 font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <span className="material-symbols-outlined text-[15px]">share</span>
+                        <span>Compartilhar</span>
+                      </button>
+                    </div>
                     <button
                       type="button"
                       onClick={() => void handleDeleteShareLink(sl.id)}
-                      className="text-[#F14343] hover:underline font-bold"
+                      className="text-[#F14343] hover:underline font-bold cursor-pointer"
                     >
                       Revogar Link
                     </button>
@@ -5272,6 +5385,224 @@ export function UserVaultWorkspace({
         />
       )}
 
+      {/* Modal: Compartilhar Link de Cliente com Mensagem Pronta */}
+      {shareMessageTarget && (() => {
+        const shareUrl =
+          typeof window !== 'undefined'
+            ? `${window.location.origin}/s/${shareMessageTarget.token}`
+            : `/s/${shareMessageTarget.token}`;
+        const savedPin = createdPinsByLinkId[shareMessageTarget.id] || '';
+        const effectivePin = (savedPin || manualPinInput).trim();
+        const pinLine =
+          includePinInMessage && effectivePin
+            ? `\n🔐 PIN de acesso: ${effectivePin}`
+            : '';
+        const formattedMessage = [
+          'Olá! 👋',
+          `Separei o material "${shareMessageTarget.album_title}" (pasta /${shareMessageTarget.folder_path}) para você visualizar e selecionar suas fotos favoritas.`,
+          '',
+          '📌 Como funciona:',
+          '1. Acesse o link abaixo',
+          '2. Marque as fotos desejadas e envie sua seleção ao finalizar',
+          pinLine ? pinLine.trimStart() : null,
+          '',
+          '🔗 Link de acesso:',
+          shareUrl,
+        ]
+          .filter((line) => line !== null)
+          .join('\n');
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-[2100] flex items-center justify-center bg-black/70 p-4"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShareMessageTarget(null);
+            }}
+          >
+            <div className="w-full max-w-lg rounded-2xl border border-border-subtle bg-surface p-5 shadow-2xl space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="material-symbols-outlined text-[20px] text-accent-primary">share</span>
+                  <h3 className="text-sm font-bold text-fg">Compartilhar com o Cliente</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShareMessageTarget(null)}
+                  className="rounded-lg p-1 text-fg-muted hover:text-fg cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[18px]">close</span>
+                </button>
+              </div>
+
+              <div className="rounded-xl border border-border-subtle bg-app p-3 space-y-2.5 text-xs">
+                <label className="flex items-center justify-between gap-2 cursor-pointer select-none">
+                  <span className="font-semibold text-fg">Incluir PIN na mensagem</span>
+                  <input
+                    type="checkbox"
+                    checked={includePinInMessage}
+                    onChange={(e) => setIncludePinInMessage(e.target.checked)}
+                    className="h-4 w-4 accent-[var(--accent-primary)] cursor-pointer"
+                  />
+                </label>
+
+                {includePinInMessage && !savedPin && (
+                  <div className="space-y-1">
+                    <input
+                      type="text"
+                      value={manualPinInput}
+                      onChange={(e) => setManualPinInput(e.target.value)}
+                      placeholder="Digite o PIN (para links criados anteriormente)"
+                      className="w-full rounded-lg border border-border-subtle bg-surface px-3 py-1.5 text-xs text-fg placeholder:text-fg-muted focus:border-accent-primary focus:outline-none"
+                    />
+                    <p className="text-[10px] text-fg-muted">
+                      Por segurança, links antigos armazenam apenas o hash do PIN. Informe-o acima se desejar incluí-lo.
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              <textarea
+                readOnly
+                rows={9}
+                value={formattedMessage}
+                className="w-full rounded-xl border border-border-subtle bg-app p-3 text-xs text-fg leading-relaxed focus:outline-none"
+              />
+
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator
+                        .share({
+                          title: shareMessageTarget.album_title,
+                          text: formattedMessage,
+                          url: shareUrl,
+                        })
+                        .catch(() => { });
+                    }}
+                    className="px-3 py-2 rounded-xl border border-border-subtle bg-app hover:bg-surface-hover text-xs font-semibold text-fg inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[16px]">ios_share</span>
+                    <span>Compartilhar no Dispositivo</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(formattedMessage).then(() => {
+                      setCopiedMessageSuccess(true);
+                      setTimeout(() => setCopiedMessageSuccess(false), 2000);
+                    });
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-accent-primary text-on-accent-primary text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[16px]">
+                    {copiedMessageSuccess ? 'check' : 'content_copy'}
+                  </span>
+                  <span>{copiedMessageSuccess ? 'Mensagem Copiada!' : 'Copiar Mensagem'}</span>
+                </button>
+
+                <a
+                  href={`https://wa.me/?text=${encodeURIComponent(formattedMessage)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <span className="material-symbols-outlined text-[16px]">chat</span>
+                  <span>WhatsApp</span>
+                </a>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Modal: Editor manual do .portignore */}
+      {portignoreModal.isOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[2100] flex items-center justify-center bg-black/70 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !portignoreModal.saving) {
+              setPortignoreModal((prev) => ({ ...prev, isOpen: false }));
+            }
+          }}
+        >
+          <div className="w-full max-w-lg rounded-2xl border border-border-subtle bg-surface p-5 shadow-2xl space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="material-symbols-outlined text-[20px] text-amber-400">rule_folder</span>
+                <h3 className="text-sm font-bold text-fg">
+                  Editar .portignore ({portignoreModal.dir})
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={portignoreModal.saving}
+                onClick={() => setPortignoreModal((prev) => ({ ...prev, isOpen: false }))}
+                className="rounded-lg p-1 text-fg-muted hover:text-fg cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[18px]">close</span>
+              </button>
+            </div>
+
+            <p className="text-xs text-fg-secondary">
+              Uma regra por linha (estilo <code>.gitignore</code>). Ex.: <code>raw/</code>, <code>backup/</code>, <code>*.cr2</code>, comentários com <code>#</code>. Pastas ignoradas permanecem intactas no Cofre privado.
+            </p>
+
+            <textarea
+              rows={8}
+              value={portignoreModal.content}
+              onChange={(e) =>
+                setPortignoreModal((prev) => ({ ...prev, content: e.target.value }))
+              }
+              placeholder={'# Pastas e arquivos ignorados no Portfólio público\nraw/\nbackup/\n*.tmp'}
+              className="w-full rounded-xl border border-border-subtle bg-app p-3 font-mono text-xs text-fg focus:border-accent-primary focus:outline-none"
+            />
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={portignoreModal.saving}
+                onClick={() => setPortignoreModal((prev) => ({ ...prev, isOpen: false }))}
+                className="px-3.5 py-2 rounded-xl border border-border-subtle text-xs font-semibold text-fg-secondary hover:text-fg cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={portignoreModal.saving || !activeTicket}
+                onClick={async () => {
+                  if (!activeTicket) return;
+                  setPortignoreModal((prev) => ({ ...prev, saving: true }));
+                  try {
+                    await updateTenantPortignoreDirect({
+                      dir: portignoreModal.dir,
+                      content: portignoreModal.content,
+                      ticket: activeTicket,
+                      serverUrl,
+                    });
+                    setPortignoreModal((prev) => ({ ...prev, isOpen: false, saving: false }));
+                    await loadDirectory(currentFolder);
+                  } catch (err) {
+                    setPortignoreModal((prev) => ({ ...prev, saving: false }));
+                    setDirError(err instanceof Error ? err.message : 'Erro ao salvar .portignore.');
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-accent-primary text-on-accent-primary text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {portignoreModal.saving ? 'Salvando...' : 'Salvar .portignore'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Menu de Contexto (Botão Direito & 3 Pontinhos) */}
       {contextMenu && (
         <VaultContextMenu
@@ -5282,6 +5613,46 @@ export function UserVaultWorkspace({
           selectedCount={selectedPaths.size}
           indexRow={contextMenu.entry ? indexedMap.get(contextMenu.entry.relativePath) : undefined}
           folderMeta={contextMenu.entry ? folderMetaMap[contextMenu.entry.relativePath] : undefined}
+          isPortfolioIgnored={contextMenu.entry ? Boolean(portignoreMap[contextMenu.entry.relativePath]) : false}
+          onTogglePortignoreFolder={async (entry) => {
+            if (!activeTicket) return;
+            const rel = entry.relativePath;
+            const parts = rel.split('/').filter(Boolean);
+            const folderName = parts.pop() || entry.name;
+            const parentDir = parts.join('/') || 'Portfolio';
+            const currentlyIgnored = Boolean(portignoreMap[rel]);
+            try {
+              await updateTenantPortignoreDirect({
+                dir: parentDir,
+                toggleFolder: folderName,
+                ignore: !currentlyIgnored,
+                ticket: activeTicket,
+                serverUrl,
+              });
+              setPortignoreMap((prev) => ({ ...prev, [rel]: !currentlyIgnored }));
+            } catch (err) {
+              setDirError(err instanceof Error ? err.message : 'Erro ao atualizar .portignore.');
+            }
+          }}
+          onEditPortignore={async (folderPath) => {
+            if (!activeTicket) return;
+            const dir = folderPath.toLowerCase().startsWith('portfolio') ? folderPath : 'Portfolio';
+            try {
+              const res = await fetchTenantPortignoreDirect({
+                dir,
+                ticket: activeTicket,
+                serverUrl,
+              });
+              setPortignoreModal({
+                isOpen: true,
+                dir: res.dir,
+                content: res.content,
+                saving: false,
+              });
+            } catch (err) {
+              setDirError(err instanceof Error ? err.message : 'Erro ao carregar .portignore.');
+            }
+          }}
           availableTasks={userTasks}
           hasPin={contextMenu.entry?.hasPin}
           onClose={() => setContextMenu(null)}

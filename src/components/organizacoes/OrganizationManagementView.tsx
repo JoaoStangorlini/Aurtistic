@@ -20,6 +20,7 @@ import { LiveMeetingSplitWorkspace } from './LiveMeetingSplitWorkspace';
 import { OrganizationGoalsPanel } from './OrganizationGoalsPanel';
 import { OrganizationRequestsPanel } from './OrganizationRequestsPanel';
 import { OrganizationScheduleAttendancePanel } from './OrganizationScheduleAttendancePanel';
+import { NotebooksWorkspace } from '@/components/notebooks/NotebooksWorkspace';
 import {
   getOrCreateActiveInviteAction,
   createOrganizationMeetingAction,
@@ -65,6 +66,7 @@ export function OrganizationManagementView({
   const [selectedMeetingForWhen2Meet, setSelectedMeetingForWhen2Meet] = useState<OrganizationMeeting | null>(null);
   const [newMeetingTitle, setNewMeetingTitle] = useState('');
   const [isCreatingMeeting, setIsCreatingMeeting] = useState(false);
+  const [showNotebooks, setShowNotebooks] = useState(false);
 
   const myMember = members.find((m) => m.user_id === currentUserId) || null;
   const isOrgAdmin =
@@ -158,6 +160,21 @@ export function OrganizationManagementView({
             Roteiros
           </button>
 
+          <button
+            type="button"
+            onClick={() => setShowNotebooks((prev) => !prev)}
+            className={`flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition-colors shadow-sm cursor-pointer ${
+              showNotebooks
+                ? 'border-[#FFCC00]/60 bg-[#FFCC00]/20 text-[#FFCC00]'
+                : 'border-border-subtle bg-surface text-fg-secondary hover:text-fg hover:bg-surface-hover'
+            }`}
+          >
+            <span className="material-symbols-outlined text-[16px]">
+              {showNotebooks ? 'dashboard' : 'menu_book'}
+            </span>
+            {showNotebooks ? 'Voltar à Gestão' : 'Cadernos'}
+          </button>
+
           <Link
             href="/studio"
             onClick={(e) => {
@@ -174,7 +191,15 @@ export function OrganizationManagementView({
         </div>
       </div>
 
-      {/* Card Visual de Convite / Código de Entrada da Equipe (Apenas Admins) */}
+      {showNotebooks ? (
+        <NotebooksWorkspace
+          initialOrganizationId={organization.id}
+          allowScopeSwitch={false}
+          currentUserId={currentUserId}
+        />
+      ) : (
+        <>
+          {/* Card Visual de Convite / Código de Entrada da Equipe (Apenas Admins) */}
       {isOrgAdmin && (
         <div className="org-card border-b border-border-subtle pb-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -368,9 +393,11 @@ export function OrganizationManagementView({
               currentUserId={currentUserId}
               userEvents={userEvents}
             />
-          </div>
-        )}
+            </div>
+          )}
       </div>
+        </>
+      )}
 
       {/* Modal de Playbooks */}
       <OrganizationPlaybooksModal

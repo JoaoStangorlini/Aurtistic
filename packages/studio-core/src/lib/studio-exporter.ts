@@ -908,7 +908,8 @@ export async function exportCarouselToPdf(
   }
 ): Promise<void> {
   await ensureFontsReady();
-  const { jsPDF } = await import('jspdf');
+  const jspdfMod = await import('jspdf');
+  const jsPDF = jspdfMod.jsPDF ?? (jspdfMod as unknown as { default: typeof jspdfMod.jsPDF }).default;
 
   const firstDims = resolveCanvasDimensions(
     slides[0]?.aspectRatio || aspectRatio,

@@ -30,9 +30,13 @@ import type {
   StudioProjectDocument,
   StudioProjectFolder,
   StudioProjectPhase,
+  StudioProjectShare,
   StudioProjectSummary,
+  StudioProjectSummaryConfig,
   StudioProjectType,
+  StudioPublicSharePayload,
   StudioPublishAuditEntry,
+  CreateStudioProjectShareInput,
 } from './types/studio-projects';
 import type {
   OrgDriveBreadcrumb,
@@ -42,6 +46,7 @@ import type {
 import type { AspectRatioKey, StudioDraft, StudioSlide, StudioTemplate } from './components/types';
 import type { StudioMethodologyDocument } from './lib/methodology-schema';
 import type { ProposalSyncEvaluation } from './lib/proposta-sync';
+import type { SummaryCardColors } from './lib/summary-card-exporter';
 
 export interface SyncProposalDocumentResult {
   ok: boolean;
@@ -231,6 +236,7 @@ export interface StudioCoreHostAdapter {
     tokens: OrgBrandTokens;
     orgSlug?: string | null;
     brandConfig?: Record<string, unknown> | null;
+    resolvedBrandColors?: SummaryCardColors;
   };
   auth: {
     currentUserId?: string | null;
@@ -343,6 +349,7 @@ export interface StudioCoreHostAdapter {
       skipPhases?: string[];
       linkedTaskId?: string | null;
       linkedGoalId?: string | null;
+      summaryConfig?: StudioProjectSummaryConfig | null;
     }) => Promise<{
       ok: boolean;
       status?: number;
@@ -621,6 +628,65 @@ export interface StudioCoreHostAdapter {
       confirmedWithDiff?: boolean;
     }) => Promise<SyncProposalDocumentResult>;
   };
+  shares?: {
+    createShare: (
+      input: CreateStudioProjectShareInput
+    ) => Promise<{
+      ok: boolean;
+      status?: number;
+      error?: string;
+      share?: StudioProjectShare;
+      shareUrl?: string;
+    }>;
+    listShares: (projectId: string) => Promise<{
+      ok: boolean;
+      status?: number;
+      error?: string;
+      shares: StudioProjectShare[];
+    }>;
+    revokeShare: (shareId: string) => Promise<{
+      ok: boolean;
+      status?: number;
+      error?: string;
+    }>;
+    getPublicShare: (token: string) => Promise<StudioPublicSharePayload>;
+    addSharedComment: (input: {
+      token: string;
+      part?: import('./types/studio-projects').StudioSharePart;
+      anchorType: StudioProjectComment['anchor_type'];
+      documentId?: string | null;
+      branchId?: string | null;
+      lineStart?: number | null;
+      lineEnd?: number | null;
+      quotedText?: string | null;
+      canvasSlideId?: string | null;
+      canvasX?: number | null;
+      canvasY?: number | null;
+      videoTimestampSec?: number | null;
+      authorName?: string | null;
+      bodyMarkdown: string;
+    }) => Promise<{
+      ok: boolean;
+      status?: number;
+      error?: string;
+      comment?: StudioProjectComment;
+    }>;
+    commitSharedBranch: (input: {
+      token: string;
+      documentId: string;
+      branchId?: string | null;
+      expectedVersion?: number;
+      newContent: string;
+      commitMessage: string;
+      authorName?: string | null;
+    }) => Promise<{
+      ok: boolean;
+      status?: number;
+      error?: string;
+      commit?: StudioDocumentCommit;
+      branch?: StudioDocumentBranch;
+    }>;
+  };
   drafts: {
     list: (params: {
       scope: 'personal' | 'org';
@@ -867,6 +933,14 @@ export function createFallbackStudioHostAdapter(
       tokens: defaultTokens,
       orgSlug: 'labdiv',
       brandConfig: null,
+      resolvedBrandColors: {
+        backgroundHex: '#0f0b1a',
+        surfaceHex: '#19132b',
+        primaryHex: '#8b5cf6',
+        secondaryHex: '#eab308',
+        textHex: '#f8fafc',
+        mutedHex: '#94a3b8',
+      },
     },
     auth: {
       currentUserId: null,
@@ -909,6 +983,14 @@ export function createFallbackStudioHostAdapter(
       applyInlineSuggestion: async () => ({ ok: false, error: 'Adapter de documentos não configurado.' }),
       ensureSimpleModeBranch: async () => ({ ok: false, error: 'Adapter de documentos não configurado.' }),
       syncProposal: async () => ({ ok: false, status: 409, error: 'Adapter de documentos não configurado.' }),
+    },
+    shares: {
+      createShare: async () => ({ ok: false, error: 'Adapter de compartilhamento não configurado.' }),
+      listShares: async () => ({ ok: true, shares: [] }),
+      revokeShare: async () => ({ ok: false, error: 'Adapter de compartilhamento não configurado.' }),
+      getPublicShare: async () => ({ ok: false, error: 'Adapter de compartilhamento não configurado.' }),
+      addSharedComment: async () => ({ ok: false, error: 'Adapter de compartilhamento não configurado.' }),
+      commitSharedBranch: async () => ({ ok: false, error: 'Adapter de compartilhamento não configurado.' }),
     },
     drafts: {
       list: async ({ scope, orgSlug }) => {
@@ -1199,6 +1281,7 @@ export function createFallbackStudioHostAdapter(
     auth: { ...fallback.auth, ...overrides.auth },
     projects: { ...fallback.projects, ...overrides.projects },
     docs: { ...fallback.docs, ...overrides.docs },
+    shares: { ...fallback.shares!, ...overrides.shares },
     drafts: { ...fallback.drafts, ...overrides.drafts },
     vault: { ...fallback.vault, ...overrides.vault },
     templates: { ...fallback.templates, ...overrides.templates },

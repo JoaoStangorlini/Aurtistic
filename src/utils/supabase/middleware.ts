@@ -67,6 +67,7 @@ export async function updateSession(request: NextRequest) {
     !isEmbedBypass &&
     !pathname.startsWith('/login') &&
     !pathname.startsWith('/auth') &&
+    !pathname.startsWith('/studio/share') &&
     (pathname.startsWith('/labdiv') ||
       pathname.startsWith('/studio') ||
       pathname.startsWith('/designer') ||

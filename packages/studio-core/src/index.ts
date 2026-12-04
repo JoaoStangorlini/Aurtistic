@@ -56,6 +56,22 @@ export {
   StudioBranchManagerPanel,
   type StudioBranchManagerPanelProps,
 } from './components/StudioBranchManagerPanel';
+export {
+  StudioAvScriptEditor,
+  type StudioAvScriptEditorProps,
+} from './components/StudioAvScriptEditor';
+export {
+  StudioProjectShareModal,
+  type StudioProjectShareModalProps,
+} from './components/StudioProjectShareModal';
+export {
+  StudioProjectPreviewView,
+  type StudioProjectPreviewViewProps,
+} from './components/StudioProjectPreviewView';
+export {
+  StudioProjectSummaryBuilder,
+  type StudioProjectSummaryBuilderProps,
+} from './components/StudioProjectSummaryBuilder';
 
 export * from './components/types';
 export * from './types/studio-projects';
@@ -75,3 +91,6 @@ export * from './lib/canvas-formats';
 export * from './lib/phase-transitions';
 export * from './lib/org-drive-paths';
 export * from './lib/org-drive-tree';
+export * from './lib/av-script-schema';
+export * from './lib/summary-card-exporter';
+export * from './lib/script-pdf-exporter';

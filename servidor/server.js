@@ -28,6 +28,10 @@ const { searchCatalogItems } = require('./lib/search-engine');
 const { atomicWriteFile } = require('./lib/atomic-store');
 const TrashManager = require('./lib/trash-manager');
 const { hashPin, verifyPin } = require('./lib/pin-vault');
+const {
+  isPathIgnoredByPortignoreChain,
+  toggleEntryInPortignoreContent,
+} = require('./portignore');
 const { findDuplicates } = require('./lib/deduplicator');
 const ShareManager = require('./lib/share-manager');
 const { streamDirectoryAsZip } = require('./lib/zip-exporter');
@@ -1544,7 +1548,10 @@ async function syncPortfolioFromDiskAsync(options = {}) {
 
     const dirEntries = await fs.promises.readdir(PORTFOLIO_DIR, { withFileTypes: true });
     const albumDirs = dirEntries
-      .filter((d) => d.isDirectory() && !d.name.startsWith('.') && !IGNORED_PORTFOLIO_DIRS.has(d.name))
+      .filter((d) => {
+        if (!d.isDirectory() || d.name.startsWith('.') || IGNORED_PORTFOLIO_DIRS.has(d.name)) return false;
+        return !isPathIgnoredByPortignoreChain(PORTFOLIO_DIR, d.name, true);
+      })
       .map((d) => d.name)
       .sort((a, b) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' }));
 
@@ -1585,13 +1592,15 @@ async function syncPortfolioFromDiskAsync(options = {}) {
 
         if (ent.isDirectory()) {
           if (IGNORED_PORTFOLIO_DIRS.has(ent.name) || depth >= 3) continue;
+          const relDirPath = `${relPrefix}/${ent.name}`;
+          if (isPathIgnoredByPortignoreChain(PORTFOLIO_DIR, relDirPath, true)) continue;
           const nextSubalbum = currentSubalbum ? `${currentSubalbum}/${ent.name}` : ent.name;
           if (subalbumsMap[rootAlbum] && !subalbumsMap[rootAlbum].includes(nextSubalbum)) {
             subalbumsMap[rootAlbum].push(nextSubalbum);
           }
           await scanDirectoryRecursive(
             path.join(dirPath, ent.name),
-            `${relPrefix}/${ent.name}`,
+            relDirPath,
             rootAlbum,
             nextSubalbum,
             depth + 1
@@ -1601,6 +1610,7 @@ async function syncPortfolioFromDiskAsync(options = {}) {
           if (!ALLOWED_PHOTO_EXTS.has(ext)) continue;
 
           const relPath = `${relPrefix}/${ent.name}`;
+          if (isPathIgnoredByPortignoreChain(PORTFOLIO_DIR, relPath, false)) continue;
           const cacheKey = crypto.createHash('md5').update(relPath).digest('hex');
           const id = `pf_${cacheKey.slice(0, 16)}`;
           let existing = existingMap.get(relPath) || existingMap.get(id);
@@ -3125,7 +3135,17 @@ app.get('/api/portfolio', async (req, res) => {
       if (remote && Array.isArray(remote.items) && remote.items.length > 0) {
         memoryCatalog = normalizeCatalogShape(remote);
         persistCatalog();
-        const sendItems = isAdmin ? memoryCatalog.items : (memoryCatalog.items || []).filter(it => it.visibility !== 'private');
+        const filterPublicPortfolioItems = (items) => {
+    const hasPortDir = fs.existsSync(PORTFOLIO_DIR);
+    return (items || []).filter((it) => {
+      if (it.visibility === 'private') return false;
+      const rel = it.relativePath || (it.album && it.originalFile ? `${it.album}/${it.originalFile}` : '');
+      if (rel && rel.split('/').some((s) => s.toLowerCase() === '.portignore')) return false;
+      if (hasPortDir && rel && isPathIgnoredByPortignoreChain(PORTFOLIO_DIR, rel, false)) return false;
+      return true;
+    });
+  };
+  const sendItems = isAdmin ? memoryCatalog.items : filterPublicPortfolioItems(memoryCatalog.items);
         return res.json({ ...memoryCatalog, items: sendItems });
       }
     }
@@ -3135,7 +3155,17 @@ app.get('/api/portfolio', async (req, res) => {
       return res.json({ ...mock, items: sendItems });
     }
   }
-  const sendItems = isAdmin ? memoryCatalog.items : (memoryCatalog.items || []).filter(it => it.visibility !== 'private');
+  const filterPublicPortfolioItems = (items) => {
+    const hasPortDir = fs.existsSync(PORTFOLIO_DIR);
+    return (items || []).filter((it) => {
+      if (it.visibility === 'private') return false;
+      const rel = it.relativePath || (it.album && it.originalFile ? `${it.album}/${it.originalFile}` : '');
+      if (rel && rel.split('/').some((s) => s.toLowerCase() === '.portignore')) return false;
+      if (hasPortDir && rel && isPathIgnoredByPortignoreChain(PORTFOLIO_DIR, rel, false)) return false;
+      return true;
+    });
+  };
+  const sendItems = isAdmin ? memoryCatalog.items : filterPublicPortfolioItems(memoryCatalog.items);
   res.json({
     ...memoryCatalog,
     items: sendItems,
@@ -3246,12 +3276,15 @@ app.use('/portfolio-media/thumb', async (req, res, next) => {
   if (!relPath) return res.status(400).send('Caminho de miniatura ausente');
 
   const cleanRel = relPath.replace(/^\/+|\/+$/g, '');
+  if (cleanRel.split('/').some((s) => s.toLowerCase() === '.portignore')) {
+    return res.status(403).json({ error: 'Acesso restrito.' });
+  }
   const isPrivateThumb = memoryCatalog.items?.some((it) => {
     if (it.visibility !== 'private') return false;
     return it.relativePath === cleanRel || it.originalFile === path.basename(cleanRel);
   });
-  if (isPrivateThumb && !isRequestAuthenticatedAdmin(req)) {
-    return res.status(403).json({ error: 'Acesso restrito: este item é privado.' });
+  if ((isPrivateThumb || (fs.existsSync(PORTFOLIO_DIR) && isPathIgnoredByPortignoreChain(PORTFOLIO_DIR, cleanRel, false))) && !isRequestAuthenticatedAdmin(req)) {
+    return res.status(403).json({ error: 'Acesso restrito: este item é privado ou ignorado no portfólio.' });
   }
 
   const targetWidth = req.query.w ? Math.max(320, Math.min(1440, parseInt(req.query.w, 10) || 640)) : 640;
@@ -3452,12 +3485,15 @@ app.use('/portfolio-media/content', async (req, res, next) => {
     decodedPath = req.path;
   }
   const cleanPath = decodedPath.replace(/^\/+|\/+$/g, '');
+  if (cleanPath.split('/').some((s) => s.toLowerCase() === '.portignore')) {
+    return res.status(403).json({ error: 'Acesso restrito.' });
+  }
   const isPrivateContent = memoryCatalog.items?.some((it) => {
     if (it.visibility !== 'private') return false;
     return it.relativePath === cleanPath || it.originalFile === path.basename(cleanPath);
   });
-  if (isPrivateContent && !isRequestAuthenticatedAdmin(req)) {
-    return res.status(403).json({ error: 'Acesso restrito: este item é privado.' });
+  if ((isPrivateContent || (fs.existsSync(PORTFOLIO_DIR) && isPathIgnoredByPortignoreChain(PORTFOLIO_DIR, cleanPath, false))) && !isRequestAuthenticatedAdmin(req)) {
+    return res.status(403).json({ error: 'Acesso restrito: este item é privado ou ignorado no portfólio.' });
   }
 
   const localFilePath = path.join(PORTFOLIO_DIR, decodedPath);
@@ -7668,6 +7704,18 @@ function assertPublicMediaPathAllowed(req, normalizedRelPath) {
   }
 }
 
+function assertJailedPrefixAllowed(jailedPrefix, normalizedRelPath) {
+  if (!jailedPrefix) return;
+  const cleanRel = normalizeTenantRelPath(normalizedRelPath);
+  const jailNorm = stripAccentsLower(normalizeTenantRelPath(jailedPrefix));
+  const cleanNorm = stripAccentsLower(cleanRel);
+  if (!cleanRel || (cleanNorm !== jailNorm && !cleanNorm.startsWith(`${jailNorm}/`))) {
+    const err = new Error('Acesso negado: caminho fora do prefixo confinado (jailedPrefix).');
+    err.statusCode = 403;
+    throw err;
+  }
+}
+
 async function buildTenantEntryDescriptorAsync(userId, fullPath, relPath, unlockedPinsSet = new Set(), scopeType = 'user') {
   const cleanRel = normalizeTenantRelPath(relPath);
   const st = await fs.promises.stat(fullPath);
@@ -7763,6 +7811,11 @@ async function verifyTenantTicket(req, res, next) {
     if ((purpose === 'public_media' || purpose === 'share') && allowedPathsArr.length === 0 && !payload.allowedPrefix) {
       return res.status(403).json({ error: `Ticket ${purpose} sem allowedPaths ou allowedPrefix explícitos.` });
     }
+    const rawJailedPrefix = payload.jailedPrefix || null;
+    const jailedPrefix = rawJailedPrefix ? normalizeTenantRelPath(rawJailedPrefix) : null;
+    if (purpose === 'task_temp_attachment' && !jailedPrefix) {
+      return res.status(403).json({ error: 'Ticket task_temp_attachment sem jailedPrefix explícito.' });
+    }
 
     const reqStorageDir = STORAGE_DIR;
     const reqBaseDir = getTenantBaseDir(reqStorageDir);
@@ -7834,6 +7887,7 @@ async function verifyTenantTicket(req, res, next) {
       quotaLimitBytes: Math.max(0, Number(payload.quotaLimitBytes) || 0),
       usedBytes: Math.max(0, Number(payload.usedBytes) || 0),
       allowedPrefix: rawPrefix ? normalizeTenantRelPath(rawPrefix) : null,
+      jailedPrefix,
       allowedPathsSet: new Set(allowedPathsArr),
       allowedPathsNormSet: new Set(allowedPathsArr.map((p) => stripAccentsLower(p))),
       readOnly: isReadOnlyTicket,
@@ -7842,10 +7896,30 @@ async function verifyTenantTicket(req, res, next) {
       storageDir: reqStorageDir,
       baseDir: reqBaseDir,
       userRoot,
-      resolveSafePath: (relPath, opts) => resolveTenantSafePath(userId, userRoot, relPath, opts, scopeType, payload.role, allowedOrgSlugs),
-      resolveListingDirs: (cleanRel) => resolveTenantListingDirs(userId, userRoot, cleanRel, scopeType, payload.role, allowedOrgSlugs),
-      getUsedBytes: (force) => getTenantUsedBytes(pinNamespaceId, userRoot, force, scopeType),
-      adjustUsedBytes: (delta) => adjustTenantUsedBytes(pinNamespaceId, userRoot, delta, scopeType),
+      resolveSafePath: (relPath, opts) => {
+        if (jailedPrefix) assertJailedPrefixAllowed(jailedPrefix, relPath);
+        return resolveTenantSafePath(userId, userRoot, relPath, opts, scopeType, payload.role, allowedOrgSlugs);
+      },
+      resolveListingDirs: (cleanRel) => {
+        if (jailedPrefix) assertJailedPrefixAllowed(jailedPrefix, cleanRel);
+        return resolveTenantListingDirs(userId, userRoot, cleanRel, scopeType, payload.role, allowedOrgSlugs);
+      },
+      getUsedBytes: async (force) => {
+        if (jailedPrefix && purpose === 'task_temp_attachment') {
+          const jailDir = resolveSafeChildPath(userRoot, jailedPrefix);
+          if (!fs.existsSync(jailDir)) return 0;
+          return computeDirectoryBytesRecursive(jailDir, new Set(['.trash']));
+        }
+        return getTenantUsedBytes(pinNamespaceId, userRoot, force, scopeType);
+      },
+      adjustUsedBytes: async (delta) => {
+        if (jailedPrefix && purpose === 'task_temp_attachment') {
+          const jailDir = resolveSafeChildPath(userRoot, jailedPrefix);
+          if (!fs.existsSync(jailDir)) return 0;
+          return computeDirectoryBytesRecursive(jailDir, new Set(['.trash']));
+        }
+        return adjustTenantUsedBytes(pinNamespaceId, userRoot, delta, scopeType);
+      },
     };
 
     // Defesa em profundidade (M0): bloqueia qualquer operação de escrita para tickets readOnly: true
@@ -8101,8 +8175,14 @@ app.get('/api/tenant/list', verifyTenantTicket, async (req, res) => {
 
     const rawFolder = req.query.folder ? String(req.query.folder) : '';
     const cleanRel = normalizeTenantRelPath(rawFolder);
-    const effectiveRel = cleanRel || (req.tenant.allowedPrefix ? normalizeTenantRelPath(req.tenant.allowedPrefix) : '');
+    const effectiveRel =
+      cleanRel ||
+      (req.tenant.jailedPrefix ? normalizeTenantRelPath(req.tenant.jailedPrefix) : '') ||
+      (req.tenant.allowedPrefix ? normalizeTenantRelPath(req.tenant.allowedPrefix) : '');
 
+    if (req.tenant.jailedPrefix) {
+      assertJailedPrefixAllowed(req.tenant.jailedPrefix, effectiveRel);
+    }
     if (req.tenant.purpose === 'share' || req.tenant.allowedPrefix) {
       assertPublicMediaPathAllowed(req, effectiveRel);
     }
@@ -9081,6 +9161,18 @@ app.post(
         req.tenant.scopeType
       );
 
+      if (req.tenant.purpose === 'task_temp_attachment') {
+        item.isTempTaskAttachment = true;
+        item.expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+        void notifyAurtisticVaultIndexSync({
+          tenant: req.tenant,
+          action: 'upsert',
+          relPath,
+          item,
+          totalUsedBytes,
+        }).catch(() => { });
+      }
+
       if (isPortfolioRelatedRelPath(relPath)) {
         void syncPortfolioFromDiskAsync().catch(() => { });
       }
@@ -9338,10 +9430,87 @@ async function handleTenantCreateFolderRequest(req, res) {
 app.post('/api/tenant/folder', verifyTenantTicket, handleTenantCreateFolderRequest);
 app.post('/api/tenant/mkdir', verifyTenantTicket, handleTenantCreateFolderRequest);
 
+app.get('/api/tenant/portignore', verifyTenantAuthOrDeviceToken, async (req, res) => {
+  try {
+    const dirRelRaw = normalizeTenantRelPath(String(req.query.dir || 'Portfolio'));
+    const dirRel = dirRelRaw || 'Portfolio';
+    if (!dirRel.toLowerCase().startsWith('portfolio')) {
+      return res.status(400).json({ error: 'Caminho deve estar dentro de Portfolio.' });
+    }
+    const ignoreRel = `${dirRel}/.portignore`;
+    const targetPath = req.tenant.resolveSafePath(ignoreRel, { allowMissing: true });
+    let content = '';
+    if (fs.existsSync(targetPath)) {
+      content = await fs.promises.readFile(targetPath, 'utf8');
+    }
+    const checkPaths = typeof req.query.check === 'string'
+      ? req.query.check.split(',').map((s) => s.trim()).filter(Boolean)
+      : [];
+    const ignoredMap = {};
+    const portfolioRootOnDisk = req.tenant.resolveSafePath('Portfolio', { allowMissing: true });
+    for (const p of checkPaths) {
+      const subRel = normalizeTenantRelPath(p).replace(/^Portfolio\/?/i, '');
+      ignoredMap[p] = subRel
+        ? isPathIgnoredByPortignoreChain(portfolioRootOnDisk, subRel, true)
+        : false;
+    }
+    return res.json({ ok: true, dir: dirRel, content, ignoredMap });
+  } catch (err) {
+    return res.status(err.statusCode || 400).json({ error: err.message });
+  }
+});
+
+app.post('/api/tenant/portignore', verifyTenantAuthOrDeviceToken, async (req, res) => {
+  try {
+    const dirRelRaw = normalizeTenantRelPath(String(req.body?.dir || 'Portfolio'));
+    const dirRel = dirRelRaw || 'Portfolio';
+    if (!dirRel.toLowerCase().startsWith('portfolio')) {
+      return res.status(400).json({ error: 'Caminho deve estar dentro de Portfolio.' });
+    }
+    const ignoreRel = `${dirRel}/.portignore`;
+    const targetPath = req.tenant.resolveSafePath(ignoreRel, { allowMissing: true });
+    await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
+
+    let nextContent = '';
+    if (typeof req.body?.content === 'string') {
+      nextContent = req.body.content;
+    } else if (typeof req.body?.toggleFolder === 'string') {
+      const existing = fs.existsSync(targetPath)
+        ? await fs.promises.readFile(targetPath, 'utf8')
+        : '';
+      nextContent = toggleEntryInPortignoreContent(
+        existing,
+        req.body.toggleFolder,
+        Boolean(req.body.ignore)
+      );
+    } else {
+      return res.status(400).json({ error: 'Informe content ou toggleFolder.' });
+    }
+
+    await atomicWriteFile(targetPath, nextContent);
+
+    // Espelha no PORTFOLIO_DIR físico quando distinto (ex.: HD USB montado)
+    if (fs.existsSync(PORTFOLIO_DIR)) {
+      const subDir = dirRel.replace(/^Portfolio\/?/i, '');
+      const diskIgnorePath = subDir
+        ? path.join(PORTFOLIO_DIR, subDir, '.portignore')
+        : path.join(PORTFOLIO_DIR, '.portignore');
+      if (path.resolve(diskIgnorePath) !== path.resolve(targetPath) && fs.existsSync(path.dirname(diskIgnorePath))) {
+        await atomicWriteFile(diskIgnorePath, nextContent).catch(() => { });
+      }
+      void syncPortfolioFromDiskAsync({ force: true }).catch(() => { });
+    }
+
+    return res.json({ ok: true, dir: dirRel, content: nextContent });
+  } catch (err) {
+    return res.status(err.statusCode || 400).json({ error: err.message });
+  }
+});
+
 // 11.5.6.1. POST /api/tenant/shortcut — Criar Atalho Bidirecional no Cofre (Org <-> Pessoal ou Pessoal <-> Pessoal)
 app.post('/api/tenant/shortcut', verifyTenantTicket, async (req, res) => {
   try {
-    if (req.tenant.readOnly) {
+    if (req.tenant.readOnly || req.tenant.jailedPrefix) {
       return res.status(403).json({ error: 'Sem permissão para adicionar atalhos neste cofre.' });
     }
 
@@ -9631,6 +9800,9 @@ app.delete('/api/tenant/entry', verifyTenantTicket, async (req, res) => {
 
     const relPath = normalizeTenantRelPath(req.query.path || req.body?.path);
     if (!relPath) return res.status(400).json({ error: 'Parâmetro path obrigatório.' });
+    if (req.tenant.jailedPrefix) {
+      assertJailedPrefixAllowed(req.tenant.jailedPrefix, relPath);
+    }
     if (DEFAULT_TENANT_SUBFOLDERS.includes(relPath)) {
       return res.status(400).json({ error: 'As 4 pastas raiz padrão não podem ser removidas.' });
     }
@@ -10688,14 +10860,112 @@ async function cleanupOrphanTempFilesOnBoot() {
   }
 }
 
+/**
+ * GC seguro de 30 dias para anexos temporários de contas pending (.workspace-attachments/<userId>/).
+ * NUNCA remove arquivos apenas por mtime local; exige confirmação explícita do Supabase
+ * (`is_temp_task_attachment = true AND expires_at < now()`). Fail-closed se offline/sem credencial.
+ */
+async function sweepExpiredTempTaskAttachments() {
+  const supabaseUrl = String(process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim().replace(/\/+$/, '');
+  const serviceKey = String(process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const appUrl = String(process.env.AURTISTIC_APP_URL || '').trim().replace(/\/+$/, '');
+  const nowIso = new Date().toISOString();
+
+  let expiredRows = null;
+
+  if (supabaseUrl && serviceKey) {
+    try {
+      const queryUrl = `${supabaseUrl}/rest/v1/user_files_index?select=id,user_id,relative_path,expires_at&is_temp_task_attachment=eq.true&expires_at=lt.${encodeURIComponent(nowIso)}&limit=200`;
+      const resp = await fetch(queryUrl, {
+        headers: {
+          apikey: serviceKey,
+          Authorization: `Bearer ${serviceKey}`,
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (resp.ok) {
+        const data = await resp.json().catch(() => null);
+        if (Array.isArray(data)) expiredRows = data;
+      }
+    } catch { }
+  } else if (appUrl) {
+    try {
+      const ts = String(Date.now());
+      const body = JSON.stringify({ before: nowIso, limit: 200 });
+      const sig = crypto
+        .createHmac('sha256', resolveTenantHmacSecret())
+        .update(`${ts}.${body}`)
+        .digest('hex');
+      const resp = await fetch(`${appUrl}/api/internal/temp-attachments-expired`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-edge-timestamp': ts,
+          'x-edge-signature': sig,
+        },
+        body,
+        signal: AbortSignal.timeout(8000),
+      });
+      if (resp.ok) {
+        const data = await resp.json().catch(() => null);
+        if (data && Array.isArray(data.items)) expiredRows = data.items;
+      }
+    } catch { }
+  }
+
+  // Fail-closed: sem confirmação do Supabase, não remove nada do disco
+  if (!Array.isArray(expiredRows) || expiredRows.length === 0) return;
+
+  const baseDir = getTenantBaseDir(STORAGE_DIR);
+  const usersRootDir = path.join(baseDir, 'users');
+
+  for (const row of expiredRows) {
+    const uid = String(row?.user_id || '').trim();
+    const relPath = normalizeTenantRelPath(row?.relative_path || '');
+    if (!uid || !/^[a-zA-Z0-9_-]{3,80}$/.test(uid)) continue;
+    if (!relPath || !relPath.startsWith(`.workspace-attachments/${uid}/`)) continue;
+
+    try {
+      const userRoot = resolveSafeChildPath(usersRootDir, uid);
+      const targetPath = resolveSafeChildPath(userRoot, relPath);
+      if (fs.existsSync(targetPath)) {
+        const st = await fs.promises.lstat(targetPath);
+        if (st.isFile() || st.isSymbolicLink()) {
+          await fs.promises.unlink(targetPath);
+        }
+      }
+      if (supabaseUrl && serviceKey && row?.id) {
+        await fetch(
+          `${supabaseUrl}/rest/v1/user_files_index?id=eq.${encodeURIComponent(String(row.id))}`,
+          {
+            method: 'DELETE',
+            headers: {
+              apikey: serviceKey,
+              Authorization: `Bearer ${serviceKey}`,
+            },
+            signal: AbortSignal.timeout(5000),
+          }
+        ).catch(() => { });
+      }
+    } catch { }
+  }
+}
+
 initCatalogStore();
 setImmediate(() => {
   recalculateAllZonesAsync();
   chunkedUploadManager?.sweepExpiredSessions?.().catch(() => { });
 });
+setTimeout(() => {
+  sweepExpiredTempTaskAttachments().catch(() => { });
+}, 60_000).unref();
 setInterval(() => {
   chunkedUploadManager?.sweepExpiredSessions?.().catch(() => { });
 }, 15 * 60 * 1000).unref();
+setInterval(() => {
+  sweepExpiredTempTaskAttachments().catch(() => { });
+}, 6 * 60 * 60 * 1000).unref();
 
 const httpServer = app.listen(PORT, BIND_HOST, () => {
   console.log(`[Portal Storage v2.0] Ativo em http://${BIND_HOST}:${PORT}`);

@@ -68,6 +68,9 @@ export interface VaultContextMenuProps {
   onMoveToPortfolio?: (entry: EdgeVaultEntry) => void;
   onBatchMoveToPortfolio?: () => void;
   onToggleCurriculum?: (entry: EdgeVaultEntry) => void;
+  isPortfolioIgnored?: boolean;
+  onTogglePortignoreFolder?: (entry: EdgeVaultEntry) => void;
+  onEditPortignore?: (folderPath: string) => void;
   onShareWithClient?: (path: string, name?: string) => void;
   onCreateShortcut?: (folderRelPath: string, folderName: string) => void;
   onSyncFolder?: (folderRelPath: string, folderName: string) => void;
@@ -114,6 +117,9 @@ export function VaultContextMenu({
   onMoveToPortfolio,
   onBatchMoveToPortfolio,
   onToggleCurriculum,
+  isPortfolioIgnored,
+  onTogglePortignoreFolder,
+  onEditPortignore,
   onShareWithClient,
   onCreateShortcut,
   onSyncFolder,
@@ -491,6 +497,43 @@ export function VaultContextMenu({
                   share
                 </span>
                 <span>Compartilhar com o Cliente</span>
+              </button>
+            )}
+
+            {onTogglePortignoreFolder &&
+              entry.relativePath.toLowerCase().startsWith('portfolio/') && (
+              <button
+                type="button"
+                onClick={() => {
+                  onTogglePortignoreFolder(entry);
+                  onClose();
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-fg hover:bg-surface-hover hover:text-amber-400 transition-colors text-left font-medium cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[17px] text-amber-400">
+                  {isPortfolioIgnored ? 'visibility' : 'visibility_off'}
+                </span>
+                <span>
+                  {isPortfolioIgnored ? 'Voltar a exibir no Portfólio' : 'Ignorar no Portfólio'}
+                </span>
+              </button>
+            )}
+
+            {onEditPortignore &&
+              (entry.relativePath.toLowerCase() === 'portfolio' ||
+                entry.relativePath.toLowerCase().startsWith('portfolio/')) && (
+              <button
+                type="button"
+                onClick={() => {
+                  onEditPortignore(entry.relativePath);
+                  onClose();
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-fg hover:bg-surface-hover text-left font-medium cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[17px] text-fg-secondary">
+                  rule_folder
+                </span>
+                <span>Editar .portignore</span>
               </button>
             )}
 

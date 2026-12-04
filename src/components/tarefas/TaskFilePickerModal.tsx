@@ -8,7 +8,7 @@ import {
   syncUserFileIndexAction,
   updateFileEcosystemLinksAction,
 } from '@/app/(dashboard)/servidor/actions';
-import { formatStorageBytes } from '@/lib/edge-urls';
+import { formatStorageBytes, buildTenantStreamUrl } from '@/lib/edge-urls';
 import {
   type UploadItem,
   extractFilesFromDataTransfer,
@@ -30,6 +30,12 @@ export interface TaskFilePickerModalProps {
   initialTab?: 'browse' | 'upload';
   mode?: 'task' | 'portfolio' | 'curriculum' | 'pick-file';
   onFilesPicked?: (paths: string[]) => void;
+  organizationId?: string | null;
+  prefix?: string;
+  isTempQuota?: boolean;
+  quotaLimitBytes?: number;
+  canWrite?: boolean;
+  onUploadedPaths?: (paths: string[]) => void;
 }
 
 export function TaskFilePickerModal({
@@ -45,11 +51,18 @@ export function TaskFilePickerModal({
   initialTab = 'browse',
   mode = 'task',
   onFilesPicked,
+  organizationId = null,
+  prefix = '',
+  isTempQuota = false,
+  canWrite = true,
+  onUploadedPaths,
 }: TaskFilePickerModalProps) {
-  const [activeTab, setActiveTab] = useState<'browse' | 'upload'>(initialTab);
+  const cleanPrefix = (prefix || '').replace(/\/+$/, '');
+  const effectiveInitialFolder = cleanPrefix || initialFolder;
+  const [activeTab, setActiveTab] = useState<'browse' | 'upload'>(!canWrite ? 'browse' : initialTab);
 
   // Estado Aba 1: Explorar Servidor (Inicia na raiz limpa do cofre ou pasta inicial)
-  const [currentFolder, setCurrentFolder] = useState(initialFolder);
+  const [currentFolder, setCurrentFolder] = useState(effectiveInitialFolder);
   const [folderEntries, setFolderEntries] = useState<EdgeVaultEntry[]>([]);
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
   const [loadingFolder, setLoadingFolder] = useState(false);
@@ -58,7 +71,7 @@ export function TaskFilePickerModal({
 
   // Estado Aba 2: Upload Direto (Inicia na pasta selecionada)
   const [uploadItems, setUploadItems] = useState<UploadItem[]>([]);
-  const [uploadTargetFolder, setUploadTargetFolder] = useState(initialFolder);
+  const [uploadTargetFolder, setUploadTargetFolder] = useState(effectiveInitialFolder);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
@@ -89,14 +102,15 @@ export function TaskFilePickerModal({
 
   const loadFolder = async (folderPath: string) => {
     if (!ticket) return;
+    const target = !folderPath && cleanPrefix ? cleanPrefix : folderPath;
     setLoadingFolder(true);
     setError(null);
     try {
-      const res = await fetchTenantDirectory(folderPath, ticket, {
+      const res = await fetchTenantDirectory(target, ticket, {
         serverUrl,
       });
       setFolderEntries([...(res.folders || []), ...(res.files || [])]);
-      setCurrentFolder(res.currentFolder || folderPath);
+      setCurrentFolder(res.currentFolder || target);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Falha ao listar pasta.');
     } finally {
@@ -113,9 +127,9 @@ export function TaskFilePickerModal({
       setSelectedPaths(new Set());
       setUploadItems([]);
       setUploadProgress(0);
-      setActiveTab(initialTab);
-      setCurrentFolder(initialFolder);
-      setUploadTargetFolder(initialFolder);
+      setActiveTab(!canWrite ? 'browse' : initialTab);
+      setCurrentFolder(effectiveInitialFolder);
+      setUploadTargetFolder(effectiveInitialFolder);
       setIsDraggingOver(false);
     }
   }
@@ -177,6 +191,7 @@ export function TaskFilePickerModal({
           filename: entry.name,
           mimeType: entry.mimeType,
           sizeBytes: entry.sizeBytes,
+          organizationId: organizationId || null,
           patch: {
             ...(mode === 'portfolio' ? { showInPortfolio: true, visibility: 'public' } : {}),
             ...(mode === 'curriculum' ? { showInCurriculum: true, visibility: 'public' } : {}),
@@ -209,6 +224,7 @@ export function TaskFilePickerModal({
         filename: entry?.name || relPath.split('/').pop() || 'arquivo',
         mimeType: entry?.mimeType,
         sizeBytes: entry?.sizeBytes,
+        organizationId: organizationId || null,
         patch: {
           removeTaskIds: [taskId],
         },
@@ -224,6 +240,10 @@ export function TaskFilePickerModal({
 
   const handleUploadAndLink = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canWrite) {
+      setError('Você possui apenas permissão de leitura nesta organização.');
+      return;
+    }
     if (uploadItems.length === 0) {
       setError('Selecione ao menos um arquivo ou pasta para upload.');
       return;
@@ -233,10 +253,16 @@ export function TaskFilePickerModal({
     setError(null);
     setUploadStatus('Iniciando upload direto para o nó de armazenamento...');
 
+    const baseUploadFolder =
+      cleanPrefix && !uploadTargetFolder.startsWith(cleanPrefix)
+        ? cleanPrefix
+        : uploadTargetFolder;
+
     try {
       let completed = 0;
+      const uploadedPaths: string[] = [];
       for (const item of uploadItems) {
-        const { targetFolder } = resolveItemTargetFolder(uploadTargetFolder, item.relativePath);
+        const { targetFolder } = resolveItemTargetFolder(baseUploadFolder, item.relativePath);
         setUploadStatus(`Enviando ${completed + 1}/${uploadItems.length}: ${item.relativePath}...`);
         const mutation = await uploadTenantFileDirect({
           file: item.file,
@@ -257,6 +283,7 @@ export function TaskFilePickerModal({
         // Sincronização atômica imediata vinculando aos ecossistemas correspondentes
         await syncUserFileIndexAction({
           mutation,
+          organizationId: organizationId || null,
           ecosystemLinks: {
             ...(isPortfolio ? { showInPortfolio: true, visibility: 'public' } : {}),
             ...(isCurriculum ? { showInCurriculum: true, visibility: 'public' } : {}),
@@ -264,9 +291,16 @@ export function TaskFilePickerModal({
           },
         });
 
+        if (mutation.item?.relativePath) {
+          uploadedPaths.push(mutation.item.relativePath);
+        }
         completed++;
       }
 
+      if (uploadedPaths.length > 0) {
+        onUploadedPaths?.(uploadedPaths);
+        onFilesPicked?.(uploadedPaths);
+      }
       setUploadProgress(100);
       setUploadStatus('Upload concluído com sucesso!');
       onLinkedUpdated();
@@ -332,19 +366,31 @@ export function TaskFilePickerModal({
             <span className="material-symbols-outlined text-[16px]">folder_open</span>
             Explorar Servidor
           </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('upload')}
-            className={`py-3 px-4 text-xs font-bold transition-colors flex items-center gap-2 border-b-2 ${
-              activeTab === 'upload'
-                ? 'border-accent-primary text-accent-primary'
-                : 'border-transparent text-fg-muted hover:text-fg'
-            }`}
-          >
-            <span className="material-symbols-outlined text-[16px]">cloud_upload</span>
-            Fazer Upload Direto
-          </button>
+          {canWrite && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('upload')}
+              className={`py-3 px-4 text-xs font-bold transition-colors flex items-center gap-2 border-b-2 ${
+                activeTab === 'upload'
+                  ? 'border-accent-primary text-accent-primary'
+                  : 'border-transparent text-fg-muted hover:text-fg'
+              }`}
+            >
+              <span className="material-symbols-outlined text-[16px]">cloud_upload</span>
+              Fazer Upload Direto
+            </button>
+          )}
         </div>
+
+        {/* Banner de micro-quota temporária (conta pendente de aprovação) */}
+        {isTempQuota && (
+          <div className="mx-4 mt-3 p-3 bg-amber-500/15 border border-amber-500/40 text-amber-200 rounded-xl text-xs flex items-start gap-2">
+            <span className="material-symbols-outlined text-[16px] text-amber-400 shrink-0 mt-0.5">schedule</span>
+            <span>
+              Conta aguardando aprovação: você tem até 10 MB temporários apenas para anexos de tarefas/anotações. Arquivos expiram automaticamente após 30 dias caso a conta não seja aprovada.
+            </span>
+          </div>
+        )}
 
         {/* Feedback / Erros */}
         {feedback && (
@@ -368,17 +414,21 @@ export function TaskFilePickerModal({
               <div className="flex items-center gap-1.5 text-xs text-fg-muted overflow-x-auto py-1">
                 <button
                   type="button"
-                  onClick={() => loadFolder('')}
+                  onClick={() => loadFolder(cleanPrefix || '')}
                   className="hover:text-fg transition-colors flex items-center gap-1 shrink-0"
                 >
                   <span className="material-symbols-outlined text-[16px]">home</span>
                   Raiz
                 </button>
-                {currentFolder
+                {(cleanPrefix && currentFolder.startsWith(cleanPrefix)
+                  ? currentFolder.slice(cleanPrefix.length)
+                  : currentFolder
+                )
                   .split('/')
                   .filter(Boolean)
                   .map((seg, idx, arr) => {
-                    const subPath = arr.slice(0, idx + 1).join('/');
+                    const relSub = arr.slice(0, idx + 1).join('/');
+                    const subPath = cleanPrefix ? `${cleanPrefix}/${relSub}` : relSub;
                     const isLast = idx === arr.length - 1;
                     return (
                       <React.Fragment key={subPath}>
@@ -484,33 +534,47 @@ export function TaskFilePickerModal({
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
+                        {ticket && (
+                          <a
+                            href={buildTenantStreamUrl(ent.relativePath, ticket, { serverUrl, download: true })}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="p-1 text-fg-muted hover:text-fg rounded hover:bg-surface-hover transition-colors"
+                            title="Baixar arquivo"
+                          >
+                            <span className="material-symbols-outlined text-[16px]">download</span>
+                          </a>
+                        )}
                         {isLinked ? (
                           <div className="flex items-center gap-1.5">
                             <span className="px-2 py-0.5 rounded bg-accent-primary/20 text-[10px] font-bold text-accent-primary">
                               Vinculado
                             </span>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void handleUnlinkPath(ent.relativePath);
-                              }}
-                              disabled={linkingBusy}
-                              className="px-2 py-0.5 bg-[#db4437]/20 hover:bg-[#db4437]/40 text-[#ff8a80] rounded text-[10px] font-bold transition-colors flex items-center gap-1"
-                              title="Desvincular desta tarefa"
-                            >
-                              <span className="material-symbols-outlined text-[12px]">link_off</span>
-                              Desvincular
-                            </button>
+                            {canWrite && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleUnlinkPath(ent.relativePath);
+                                }}
+                                disabled={linkingBusy}
+                                className="px-2 py-0.5 bg-[#db4437]/20 hover:bg-[#db4437]/40 text-[#ff8a80] rounded text-[10px] font-bold transition-colors flex items-center gap-1"
+                                title="Desvincular desta tarefa"
+                              >
+                                <span className="material-symbols-outlined text-[12px]">link_off</span>
+                                Desvincular
+                              </button>
+                            )}
                           </div>
-                        ) : (
+                        ) : canWrite ? (
                           <input
                             type="checkbox"
                             checked={isSelected}
                             onChange={() => toggleSelectPath(ent.relativePath)}
                             className="accent-[var(--accent-primary)] w-4 h-4 rounded cursor-pointer"
                           />
-                        )}
+                        ) : null}
                       </div>
                     </div>
                   );
@@ -521,7 +585,7 @@ export function TaskFilePickerModal({
             {/* Barra de Ação Inferior */}
             <div className="mt-4 flex items-center justify-between gap-3 pt-3 border-t border-border-subtle">
               <span className="text-xs text-fg-muted">
-                {selectedPaths.size} selecionado(s)
+                {canWrite ? `${selectedPaths.size} selecionado(s)` : 'Modo somente leitura'}
               </span>
               <div className="flex items-center gap-2">
                 <button
@@ -529,28 +593,30 @@ export function TaskFilePickerModal({
                   onClick={onClose}
                   className="px-4 py-2 bg-surface-hover hover:bg-[#3D3D3D] text-fg rounded-lg text-xs font-bold transition-colors"
                 >
-                  Cancelar
+                  {canWrite ? 'Cancelar' : 'Fechar'}
                 </button>
-                <button
-                  type="button"
-                  onClick={handleLinkSelected}
-                  disabled={selectedPaths.size === 0 || linkingBusy}
-                  className="px-4 py-2 bg-[#FFCC00] hover:bg-[#e6b800] disabled:opacity-50 text-[#121212] rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5 shadow-md"
-                >
-                  {linkingBusy ? (
-                    <>
-                      <span className="material-symbols-outlined animate-spin text-[16px]">
-                        progress_activity
-                      </span>
-                      Vinculando...
-                    </>
-                  ) : (
-                    <>
-                      <span className="material-symbols-outlined text-[16px]">link</span>
-                      Vincular Selecionados
-                    </>
-                  )}
-                </button>
+                {canWrite && (
+                  <button
+                    type="button"
+                    onClick={handleLinkSelected}
+                    disabled={selectedPaths.size === 0 || linkingBusy}
+                    className="px-4 py-2 bg-[#FFCC00] hover:bg-[#e6b800] disabled:opacity-50 text-[#121212] rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5 shadow-md"
+                  >
+                    {linkingBusy ? (
+                      <>
+                        <span className="material-symbols-outlined animate-spin text-[16px]">
+                          progress_activity
+                        </span>
+                        Vinculando...
+                      </>
+                    ) : (
+                      <>
+                        <span className="material-symbols-outlined text-[16px]">link</span>
+                        Vincular Selecionados
+                      </>
+                    )}
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -563,17 +629,23 @@ export function TaskFilePickerModal({
               <label className="block text-xs uppercase font-bold text-fg-muted tracking-wider mb-2">
                 Pasta de Destino no Servidor
               </label>
-              <select
-                value={uploadTargetFolder}
-                onChange={(e) => setUploadTargetFolder(e.target.value)}
-                className="w-full bg-app border border-border-subtle rounded-xl px-3.5 py-2.5 text-xs text-fg focus:outline-none focus:border-accent-primary"
-              >
-                <option value="">Raiz do Cofre (Padrão)</option>
-                <option value="Arquivos">Arquivos (Geral)</option>
-                <option value="Projetos">Projetos</option>
-                <option value="Portfolio">Portfolio (Acervo Fotográfico)</option>
-                <option value="Curriculo">Curriculo</option>
-              </select>
+              {cleanPrefix ? (
+                <div className="w-full bg-app border border-border-subtle rounded-xl px-3.5 py-2.5 text-xs text-fg-secondary font-mono truncate">
+                  {cleanPrefix}
+                </div>
+              ) : (
+                <select
+                  value={uploadTargetFolder}
+                  onChange={(e) => setUploadTargetFolder(e.target.value)}
+                  className="w-full bg-app border border-border-subtle rounded-xl px-3.5 py-2.5 text-xs text-fg focus:outline-none focus:border-accent-primary"
+                >
+                  <option value="">Raiz do Cofre (Padrão)</option>
+                  <option value="Arquivos">Arquivos (Geral)</option>
+                  <option value="Projetos">Projetos</option>
+                  <option value="Portfolio">Portfolio (Acervo Fotográfico)</option>
+                  <option value="Curriculo">Curriculo</option>
+                </select>
+              )}
             </div>
 
             <div>

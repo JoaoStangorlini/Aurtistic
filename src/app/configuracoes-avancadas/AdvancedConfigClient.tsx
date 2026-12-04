@@ -10,6 +10,8 @@ import type { HubConnectionData } from '@/lib/hub-sso';
 
 interface AdvancedConfig {
   enable_subtasks?: boolean;
+  enable_multilevel_subtasks?: boolean;
+  subtask_progress_mode?: 'recursive' | 'direct';
   enable_workspaces?: boolean;
   sync_curriculum_photo?: boolean;
   completion_statuses?: string[];
@@ -34,6 +36,7 @@ interface AdvancedConfig {
   show_export_buttons?: boolean;
   confirm_on_delete?: boolean;
   soft_delete_to_discarded?: boolean;
+  sort_selectors_by_usage?: boolean;
 }
 
 export default function AdvancedConfigClient({ 
@@ -188,6 +191,18 @@ export default function AdvancedConfigClient({
                 </div>
                 <button onClick={() => handleToggle('enable_workspaces', true)} className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${config.enable_workspaces !== false ? 'bg-accent-primary' : 'bg-surface-hover'}`}>
                   <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${config.enable_workspaces ? 'translate-x-6' : 'translate-x-1'}`} />
+                </button>
+              </div>
+
+              <div className="flex justify-between items-start">
+                <div className="pr-4">
+                  <h3 className="text-sm font-bold text-fg-secondary">Ordenar seletores por mais usados primeiro</h3>
+                  <p className="text-xs text-fg-muted mt-1">
+                    Ordena automaticamente as opções de Dimensão, Status e Prioridade pela frequência de uso nas suas tarefas.
+                  </p>
+                </div>
+                <button onClick={() => handleToggle('sort_selectors_by_usage', true)} className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${config.sort_selectors_by_usage !== false ? 'bg-accent-primary' : 'bg-surface-hover'}`}>
+                  <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${config.sort_selectors_by_usage !== false ? 'translate-x-6' : 'translate-x-1'}`} />
                 </button>
               </div>
 
@@ -443,6 +458,51 @@ export default function AdvancedConfigClient({
                 <button onClick={() => handleToggle('enable_subtasks')} className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${config.enable_subtasks ? 'bg-accent-primary' : 'bg-surface-hover'}`}>
                   <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${config.enable_subtasks ? 'translate-x-6' : 'translate-x-1'}`} />
                 </button>
+              </div>
+
+              <div className="flex justify-between items-start">
+                <div className="pr-4">
+                  <h3 className="text-sm font-bold text-fg-secondary">Permitir subtarefas multinível (até 5 níveis)</h3>
+                  <p className="text-xs text-fg-muted mt-1">
+                    Habilita a criação de subtarefas aninhadas até 5 níveis de profundidade. Ao desativar, subtarefas existentes nos níveis 2 a 5 são preservadas; apenas bloqueia a criação de novos níveis acima de 2.
+                  </p>
+                </div>
+                <button onClick={() => handleToggle('enable_multilevel_subtasks', true)} className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${config.enable_multilevel_subtasks !== false ? 'bg-accent-primary' : 'bg-surface-hover'}`}>
+                  <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${config.enable_multilevel_subtasks !== false ? 'translate-x-6' : 'translate-x-1'}`} />
+                </button>
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-3">
+                <div className="pr-4">
+                  <h3 className="text-sm font-bold text-fg-secondary">Cálculo de progresso das subtarefas</h3>
+                  <p className="text-xs text-fg-muted mt-1">
+                    Define se o contador de progresso da tarefa considera toda a árvore descendente ou apenas os filhos diretos.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setConfig(prev => ({ ...prev, subtask_progress_mode: 'recursive' }))}
+                    className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                      (config.subtask_progress_mode ?? 'recursive') === 'recursive'
+                        ? 'bg-accent-primary text-on-accent-primary shadow-sm border border-accent-primary'
+                        : 'bg-app text-fg-muted border border-border-subtle hover:border-accent-primary/50 hover:text-fg'
+                    }`}
+                  >
+                    Toda a árvore descendente
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfig(prev => ({ ...prev, subtask_progress_mode: 'direct' }))}
+                    className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                      config.subtask_progress_mode === 'direct'
+                        ? 'bg-accent-primary text-on-accent-primary shadow-sm border border-accent-primary'
+                        : 'bg-app text-fg-muted border border-border-subtle hover:border-accent-primary/50 hover:text-fg'
+                    }`}
+                  >
+                    Apenas filhos diretos
+                  </button>
+                </div>
               </div>
 
               <div className="flex justify-between items-start">

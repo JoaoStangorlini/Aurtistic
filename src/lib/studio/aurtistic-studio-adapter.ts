@@ -9,10 +9,16 @@ import {
 import {
   StudioHostAdapterProvider,
   type StudioCoreHostAdapter,
+  type StudioDocumentBranch,
+  type StudioDocumentCommit,
   type StudioDraft,
+  type StudioProjectComment,
   type StudioProjectDetailPayload,
   type StudioProjectPhase,
+  type StudioProjectShare,
   type StudioProjectSummary,
+  type StudioPublicSharePayload,
+  type StudioSharePart,
   type StudioTemplate,
 } from '@aurtistic/studio-core';
 import { useTheme } from '@/components/theme/ThemeProvider';
@@ -86,6 +92,14 @@ import {
   listOrgDriveTreeAction,
   provisionOrgDriveAction,
 } from '@/app/(dashboard)/organizacoes/org-drive-actions';
+import {
+  createStudioProjectShareAction,
+  listStudioProjectSharesAction,
+  revokeStudioProjectShareAction,
+  getPublicProjectShareAction,
+  addSharedProjectCommentAction,
+  commitSharedProjectBranchAction,
+} from '@/app/(dashboard)/organizacoes/studio-shares-actions';
 
 function uint8ArrayToBase64(bytes: Uint8Array): string {
   let binary = '';
@@ -211,6 +225,16 @@ export function useAurtisticStudioAdapter(options?: {
         tokens: tokens as unknown as StudioCoreHostAdapter['brand']['tokens'],
         orgSlug: orgSlugOption ?? tokens.themeId,
         brandConfig: brandConfigOption ?? null,
+        resolvedBrandColors: /^#[0-9a-fA-F]{3,8}$/.test(tokens.primaryColor)
+          ? {
+              backgroundHex: tokens.bgApp,
+              surfaceHex: tokens.bgSurface,
+              primaryHex: tokens.primaryColor,
+              secondaryHex: tokens.secondaryColor,
+              textHex: tokens.textPrimary,
+              mutedHex: tokens.textMuted,
+            }
+          : undefined,
       },
       auth: {
         currentUserId: userIdOption ?? null,
@@ -679,6 +703,98 @@ export function useAurtisticStudioAdapter(options?: {
         listEntityBatch: async (input) => listEntityTagsBatchAction(input),
         attach: async (input) => attachTagToEntityAction(input),
         detach: async (input) => detachTagFromEntityAction(input),
+      },
+      shares: {
+        createShare: async (input) => {
+          const res = await createStudioProjectShareAction({
+            projectId: input.projectId,
+            permissionLevel: input.permissionLevel,
+            allowedParts: input.allowedParts,
+            expiresAt: input.expiresAt,
+            label: input.label,
+          });
+          const token = res.share?.token;
+          const shareUrl = token
+            ? typeof window !== 'undefined'
+              ? `${window.location.origin}/studio/share/${token}`
+              : `/studio/share/${token}`
+            : undefined;
+          return {
+            ok: res.ok,
+            status: res.status,
+            error: res.error,
+            share: res.share as StudioProjectShare | undefined,
+            shareUrl,
+          };
+        },
+        listShares: async (projectId) => {
+          const res = await listStudioProjectSharesAction(projectId);
+          return {
+            ok: res.ok,
+            status: res.status,
+            error: res.error,
+            shares: (res.shares || []) as StudioProjectShare[],
+          };
+        },
+        revokeShare: async (shareId) => {
+          const res = await revokeStudioProjectShareAction(shareId);
+          return { ok: res.ok, status: res.status, error: res.error };
+        },
+        getPublicShare: async (token) => {
+          const res = await getPublicProjectShareAction(token);
+          return res as unknown as StudioPublicSharePayload;
+        },
+        addSharedComment: async (input) => {
+          const inferredPart: StudioSharePart =
+            input.part ??
+            (input.anchorType === 'project'
+              ? 'summary'
+              : input.anchorType === 'canvas_pin'
+                ? 'canvas'
+                : input.anchorType === 'video_timestamp'
+                  ? 'video'
+                  : 'script');
+          const anchorMeta: Record<string, unknown> = {};
+          if (input.lineStart != null) anchorMeta.line_start = input.lineStart;
+          if (input.lineEnd != null) anchorMeta.line_end = input.lineEnd;
+          if (input.quotedText != null) anchorMeta.quoted_text = input.quotedText;
+          if (input.canvasSlideId != null) anchorMeta.canvas_slide_id = input.canvasSlideId;
+          if (input.canvasX != null) anchorMeta.canvas_x = input.canvasX;
+          if (input.canvasY != null) anchorMeta.canvas_y = input.canvasY;
+          if (input.videoTimestampSec != null) {
+            anchorMeta.video_timestamp_sec = input.videoTimestampSec;
+          }
+          const res = await addSharedProjectCommentAction({
+            token: input.token,
+            part: inferredPart,
+            body: input.bodyMarkdown,
+            anchorType:
+              input.anchorType === 'commit_review' ? 'project' : input.anchorType,
+            anchorMeta,
+            documentId: input.documentId,
+          });
+          return {
+            ok: res.ok,
+            status: res.status,
+            error: res.error,
+            comment: res.comment as unknown as StudioProjectComment | undefined,
+          };
+        },
+        commitSharedBranch: async (input) => {
+          const res = await commitSharedProjectBranchAction({
+            token: input.token,
+            documentId: input.documentId,
+            content: input.newContent,
+            commitMessage: input.commitMessage,
+          });
+          return {
+            ok: res.ok,
+            status: res.status,
+            error: res.error,
+            commit: res.commit as unknown as StudioDocumentCommit | undefined,
+            branch: res.branch as unknown as StudioDocumentBranch | undefined,
+          };
+        },
       },
       platform: {
         saveOrShareBlob: saveOrShareBlobPlatform,

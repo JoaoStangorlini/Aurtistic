@@ -183,6 +183,19 @@ export async function attachTagToEntityAction(input: {
     }
   }
 
+  if (input.entityType === 'notebook_entry') {
+    const { data: entryRow } = await supabase
+      .from('notebook_entries')
+      .select('id, organization_id')
+      .eq('id', input.entityId)
+      .is('deleted_at', null)
+      .maybeSingle();
+
+    if (!entryRow || (entryRow.organization_id || null) !== orgId) {
+      return { ok: false, error: 'Sem permissão para marcar este registro de caderno.' };
+    }
+  }
+
   let resolvedTag: WorkspaceTag | null = null;
 
   if (input.tagId) {

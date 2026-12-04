@@ -1,11 +1,14 @@
 // Este programa é um software livre (Licença AGPLv3)
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Task, TaskColumn, AgendaEvent, UserFileIndexRow } from '@/types';
 import { TasksView } from './TasksView';
 import { AurtisticQuickLinks } from './AurtisticQuickLinks';
 import { SelfCareHub } from '@/components/cuidados/SelfCareHub';
+import { NotebooksWorkspace, type NotebooksWorkspaceOrgItem } from '@/components/notebooks/NotebooksWorkspace';
+import { SegmentedPillSwitch } from '@aurtistic/studio-core/components/motion/SegmentedPillSwitch';
+import { getUserOrganizationsAction } from '@/app/(dashboard)/organizacoes/actions';
 import { saveUserProfileData } from '@/app/(dashboard)/actions';
 import { saveProfileToCache, getProfileFromCache } from '@/lib/offlineSync';
 
@@ -38,11 +41,36 @@ export default function AurtisticWorkspaceClient({
 }: AurtisticWorkspaceClientProps) {
   const [profile, setProfile] = useState(initialProfile);
   const advancedSettings = profile?.features_config?.advanced_settings || {};
+  const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<'tarefas' | 'cuidados' | 'anotacoes'>('tarefas');
   const [displayMode, setDisplayMode] = useState<'tarefas' | 'eventos' | 'ambos'>(advancedSettings.default_display_mode || 'tarefas');
   const [showConfig, setShowConfig] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [showToast, setShowToast] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
+  const [loadedOrganizations, setLoadedOrganizations] = useState<any[]>(initialOrganizations);
+
+  useEffect(() => {
+    if (activeWorkspaceTab !== 'anotacoes' || loadedOrganizations.length > 0) return;
+    let cancelled = false;
+    getUserOrganizationsAction()
+      .then((res) => {
+        if (!cancelled && res.ok && Array.isArray(res.organizations)) {
+          setLoadedOrganizations(res.organizations);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeWorkspaceTab, loadedOrganizations.length]);
+
+  const notebookOrgs: NotebooksWorkspaceOrgItem[] = loadedOrganizations.map((org) => ({
+    id: org.id,
+    name: org.name,
+    slug: org.slug,
+    accentColor: org.primary_color ?? org.accentColor ?? null,
+  }));
+  const dimensaoOptions = columns.find((c) => c.key === 'dimensao')?.options || [];
 
   const handleShareSpace = () => {
     // Standard link as requested: https://aurtistic.vercel.app/username/
@@ -203,6 +231,30 @@ export default function AurtisticWorkspaceClient({
           </h1>
         </div>
 
+        <SegmentedPillSwitch
+          layoutId="aurtistic-workspace-pill"
+          ariaLabel="Alternar área do workspace"
+          value={activeWorkspaceTab}
+          onChange={setActiveWorkspaceTab}
+          options={[
+            {
+              value: 'tarefas',
+              label: 'Tarefas',
+              icon: <span className="material-symbols-outlined text-[16px]">task_alt</span>,
+            },
+            {
+              value: 'cuidados',
+              label: 'Cuidados',
+              icon: <span className="material-symbols-outlined text-[16px]">self_improvement</span>,
+            },
+            {
+              value: 'anotacoes',
+              label: 'Anotações',
+              icon: <span className="material-symbols-outlined text-[16px]">menu_book</span>,
+            },
+          ]}
+        />
+
         {/* Action buttons compactos (M3 State Layers + 8px grid) */}
         <div className="flex items-center gap-2" data-tour="workspace-actions">
           <button 
@@ -338,19 +390,23 @@ export default function AurtisticWorkspaceClient({
         </div>
       )}
 
-      {/* Main Tasks Planner View */}
-      {activeFeatures.includes('tasks') ? (
+      {/* Main Workspace Views */}
+      {activeWorkspaceTab === 'cuidados' ? (
         <div className="space-y-4">
-          {/* Bento Grid M3 de Cuidados & Links Rápidos (8px grid) */}
-          {(advancedSettings.show_quick_links !== false || profile?.features_config?.modules?.selfCare !== false) && (
-            <div className={`grid grid-cols-1 ${advancedSettings.show_quick_links !== false && profile?.features_config?.modules?.selfCare !== false ? 'xl:grid-cols-2' : ''} gap-4 items-start`}>
-              {advancedSettings.show_quick_links !== false && (
-                <AurtisticQuickLinks initialLinks={profile?.quick_links || []} userId={userId} />
-              )}
-              {profile?.features_config?.modules?.selfCare !== false && (
-                <SelfCareHub />
-              )}
-            </div>
+          <SelfCareHub defaultExpanded={true} />
+        </div>
+      ) : activeWorkspaceTab === 'anotacoes' ? (
+        <NotebooksWorkspace
+          allowScopeSwitch={true}
+          organizations={notebookOrgs}
+          dimensions={dimensaoOptions}
+          currentUserId={userId}
+        />
+      ) : activeFeatures.includes('tasks') ? (
+        <div className="space-y-4">
+          {/* Links Rápidos */}
+          {advancedSettings.show_quick_links !== false && (
+            <AurtisticQuickLinks initialLinks={profile?.quick_links || []} userId={userId} />
           )}
 
           <TasksView 

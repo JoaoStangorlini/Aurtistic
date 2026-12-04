@@ -16,6 +16,13 @@ const StudioProjectDriveDrawer = dynamic(
   { ssr: false }
 );
 import { useStudioHostAdapter } from '../host-adapter';
+import {
+  mergeDimensionsWithOrganizations,
+  normalizeDimensionKey,
+  type DimensionOrganizationInput,
+  type MergedDimensionOption,
+} from '../lib/dimensions-helper';
+import { useOrganizationBrand } from './OrganizationBrandProvider';
 import { StudioTagPicker, type StudioTagItem } from './StudioTagPicker';
 import type { OrganizationMember, OrganizationSubteam } from '../types/organizations';
 import type {
@@ -39,6 +46,7 @@ const PHASE_COLUMNS: Array<{ id: Exclude<StudioProjectPhase, 'arquivado'>; label
 export interface StudioOrgProjectsHubProps {
   organizationId: string | null;
   orgSlug: string;
+  userOrganizations?: DimensionOrganizationInput[];
   promotingDraft?: StudioDraft | null;
   onClearPromotingDraft?: () => void;
   onOpenProject?: (projectId: string) => void;
@@ -47,13 +55,16 @@ export interface StudioOrgProjectsHubProps {
 export function StudioOrgProjectsHub({
   organizationId,
   orgSlug,
+  userOrganizations,
   promotingDraft = null,
   onClearPromotingDraft,
   onOpenProject,
 }: StudioOrgProjectsHubProps) {
   const isPersonal = !organizationId;
   const adapter = useStudioHostAdapter();
+  const { tokens } = useOrganizationBrand();
   const studio = useOptionalStudio();
+  const [loadedOrgs, setLoadedOrgs] = useState<DimensionOrganizationInput[]>([]);
   const handleOpenProject = useCallback(
     (projectId: string) => {
       if (onOpenProject) {
@@ -141,6 +152,20 @@ export function StudioOrgProjectsHub({
   }, [loadProjects]);
 
   useEffect(() => {
+    if (userOrganizations && userOrganizations.length > 0) return;
+    if (!adapter.projects.listUserOrganizations) return;
+    let cancelled = false;
+    void adapter.projects.listUserOrganizations().then((orgs) => {
+      if (!cancelled && Array.isArray(orgs)) {
+        setLoadedOrgs(orgs);
+      }
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [userOrganizations, adapter]);
+
+  useEffect(() => {
     if (loading || !adapter.projects.reconcilePendingVault) return;
     const scopeKey = organizationId || 'personal';
     if (reconciledScopeRef.current === scopeKey) return;
@@ -163,7 +188,29 @@ export function StudioOrgProjectsHub({
     };
   }, [loading, folders, projects, organizationId, adapter, loadProjects]);
 
-  const availableDimensoes = useMemo(() => {
+  const effectiveOrganizations = useMemo<DimensionOrganizationInput[]>(() => {
+    const base = userOrganizations && userOrganizations.length > 0 ? userOrganizations : loadedOrgs;
+    if (!organizationId || !orgSlug || orgSlug === 'personal') return base;
+    const hasCurrent = base.some((o) => o.id === organizationId);
+    if (hasCurrent) {
+      return base.map((o) =>
+        o.id === organizationId
+          ? { ...o, primary_color: o.primary_color ?? tokens.primaryColor }
+          : o
+      );
+    }
+    return [
+      ...base,
+      {
+        id: organizationId,
+        name: orgSlug,
+        slug: orgSlug,
+        primary_color: tokens.primaryColor,
+      },
+    ];
+  }, [userOrganizations, loadedOrgs, organizationId, orgSlug, tokens.primaryColor]);
+
+  const mergedDimensoes = useMemo<MergedDimensionOption[]>(() => {
     const set = new Set<string>();
     for (const f of folders) {
       if (f.dimensao?.trim()) set.add(f.dimensao.trim());
@@ -171,13 +218,15 @@ export function StudioOrgProjectsHub({
     for (const p of projects) {
       if (p.dimensao?.trim()) set.add(p.dimensao.trim());
     }
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
-  }, [folders, projects]);
+    const sorted = Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    return mergeDimensionsWithOrganizations(sorted, effectiveOrganizations);
+  }, [folders, projects, effectiveOrganizations]);
 
   const filteredFolders = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const targetDim = dimensaoFilter ? normalizeDimensionKey(dimensaoFilter) : '';
     return folders.filter((f) => {
-      if (dimensaoFilter && (f.dimensao || '').trim() !== dimensaoFilter) return false;
+      if (targetDim && normalizeDimensionKey(f.dimensao || '') !== targetDim) return false;
       if (q && !f.name.toLowerCase().includes(q)) return false;
       return true;
     });
@@ -198,9 +247,10 @@ export function StudioOrgProjectsHub({
       if (folderFilter === 'none' && p.folder_id) return false;
       if (folderFilter !== 'all' && folderFilter !== 'none' && p.folder_id !== folderFilter) return false;
       if (dimensaoFilter) {
-        const projDim = (p.dimensao || '').trim();
-        const folderDim = p.folder_id ? (foldersById.get(p.folder_id)?.dimensao || '').trim() : '';
-        if (projDim !== dimensaoFilter && folderDim !== dimensaoFilter) return false;
+        const targetDim = normalizeDimensionKey(dimensaoFilter);
+        const projDim = normalizeDimensionKey(p.dimensao || '');
+        const folderDim = p.folder_id ? normalizeDimensionKey(foldersById.get(p.folder_id)?.dimensao || '') : '';
+        if (projDim !== targetDim && folderDim !== targetDim) return false;
       }
       if (q && !p.title.toLowerCase().includes(q)) return false;
       if (onlyPendingApproval && caps) {
@@ -564,7 +614,7 @@ export function StudioOrgProjectsHub({
       )}
 
       {/* Barra de Pastas + Filtro Rápido por Dimensão */}
-      {(folders.length > 0 || availableDimensoes.length > 0) && (
+      {(folders.length > 0 || mergedDimensoes.length > 0) && (
         <div className="space-y-2 py-1">
           {folders.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -687,7 +737,7 @@ export function StudioOrgProjectsHub({
             </div>
           )}
 
-          {availableDimensoes.length > 0 && (
+          {mergedDimensoes.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
               <span className="text-[10px] font-bold uppercase tracking-wider text-fg-muted mr-1">
                 Dimensão:
@@ -703,20 +753,41 @@ export function StudioOrgProjectsHub({
               >
                 Todas
               </button>
-              {availableDimensoes.map((dim) => (
-                <button
-                  key={dim}
-                  type="button"
-                  onClick={() => setDimensaoFilter(dimensaoFilter === dim ? '' : dim)}
-                  className={`px-2 py-0.5 rounded-full border cursor-pointer transition-colors ${
-                    dimensaoFilter === dim
-                      ? 'border-accent-secondary bg-accent-secondary/20 text-[var(--accent-secondary-text)] font-bold'
-                      : 'border-border-subtle text-fg-muted hover:text-fg'
-                  }`}
-                >
-                  {dim}
-                </button>
-              ))}
+              {mergedDimensoes.map((dim) => {
+                const isActive = dimensaoFilter && normalizeDimensionKey(dimensaoFilter) === normalizeDimensionKey(dim.label);
+                const activeStyle = isActive && dim.primary_color
+                  ? {
+                      borderColor: dim.primary_color,
+                      backgroundColor: `${dim.primary_color}26`,
+                      color: dim.primary_color,
+                    }
+                  : undefined;
+                return (
+                  <button
+                    key={dim.label}
+                    type="button"
+                    onClick={() => setDimensaoFilter(isActive ? '' : dim.label)}
+                    style={activeStyle}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border cursor-pointer transition-colors ${
+                      isActive
+                        ? (activeStyle ? 'font-bold' : 'border-accent-secondary bg-accent-secondary/20 text-[var(--accent-secondary-text)] font-bold')
+                        : 'border-border-subtle text-fg-muted hover:text-fg'
+                    }`}
+                  >
+                    {dim.avatar_url ? (
+                      <img src={dim.avatar_url} alt="" className="w-3 h-3 rounded-full object-cover shrink-0" />
+                    ) : dim.icon ? (
+                      <span className="text-[10px] leading-none shrink-0">{dim.icon}</span>
+                    ) : dim.primary_color ? (
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: dim.primary_color }}
+                      />
+                    ) : null}
+                    {dim.label}
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>

@@ -53,13 +53,14 @@ export function HealthMedicalRemindersPanel() {
     setIsLoaded(true);
   }, []);
 
-  // Salva no localStorage
+  // Salva no localStorage apenas após hidratação inicial
   const saveItems = useCallback((newItems: HealthReminderItem[]) => {
     setItems(newItems);
+    if (!isLoaded) return;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(newItems));
     } catch {}
-  }, []);
+  }, [isLoaded]);
 
   // Calcula dinamicamente a diferença em dias entre hoje e a data agendada
   const computeDaysDifference = (targetDateStr: string): number => {
