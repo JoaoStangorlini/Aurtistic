@@ -58,9 +58,9 @@ export function OrganizationBrandProvider({
   const tokens = useMemo<OrgBrandTokens>(() => {
     if (neutral || !isLight) return baseTokens;
     const lightMap: Record<string, { bgApp: string; bgSurface: string; primaryColor?: string }> = {
-      'show-da-fisica': { bgApp: '#F2F6FF', bgSurface: '#FFFFFF', primaryColor: '#0052CC' },
+      'show-da-fisica': { bgApp: '#F8FAFC', bgSurface: '#FFFFFF', primaryColor: '#DC2626' },
       hs: { bgApp: '#F2FBF6', bgSurface: '#FFFFFF', primaryColor: '#059669' },
-      labdiv: { bgApp: '#F0F7FF', bgSurface: '#FFFFFF', primaryColor: '#0F4780' },
+      labdiv: { bgApp: '#F8FAFC', bgSurface: '#FFFFFF', primaryColor: '#C81E1E' },
     };
     const override = lightMap[baseTokens.themeId] || lightMap.labdiv;
     return {
@@ -74,7 +74,7 @@ export function OrganizationBrandProvider({
   }, [baseTokens, isLight, neutral]);
 
   useLayoutEffect(() => {
-    setActiveOrgPalette?.(neutral ? null : tokens.themeId);
+    setActiveOrgPalette?.(neutral || tokens.themeId === 'personal' ? null : tokens.themeId);
     return () => {
       setActiveOrgPalette?.(null);
     };

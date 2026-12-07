@@ -2132,7 +2132,7 @@ export function StudioWorkspaceView() {
                 'flex',
                 'gap-1.5',
                 workspaceLayout.toolbarAnchor === 'left' || workspaceLayout.toolbarAnchor === 'right'
-                  ? 'flex-row items-stretch'
+                  ? 'flex-col md:flex-row items-stretch'
                   : 'flex-col items-stretch'
               )}
             >
@@ -2142,8 +2142,10 @@ export function StudioWorkspaceView() {
                 'flex-1',
                 'min-h-0',
                 'min-w-0',
+                'self-stretch',
                 'flex',
-                'items-center',
+                'flex-col',
+                'items-stretch',
                 'justify-center',
                 workspaceLayout.toolbarAnchor === 'left' || workspaceLayout.toolbarAnchor === 'top'
                   ? 'order-2'
@@ -2169,27 +2171,6 @@ export function StudioWorkspaceView() {
                 }}
                 onResetEngine={() => setCanvasResetKey((k) => k + 1)}
               >
-                {/* Pílula flutuante Undo/Redo (somente Desfazer e Refazer) */}
-                <div className="absolute top-3 left-3 z-20 flex items-center gap-1 px-2 py-1 rounded-full bg-surface/85 border border-border-subtle backdrop-blur-md shadow-md">
-                  <button
-                    type="button"
-                    disabled={!canUndo}
-                    onClick={undo}
-                    title="Desfazer"
-                    className="p-1 rounded-full text-fg hover:bg-elevated disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
-                  >
-                    <span className="material-symbols-outlined text-[16px]">undo</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!canRedo}
-                    onClick={redo}
-                    title="Refazer"
-                    className="p-1 rounded-full text-fg hover:bg-elevated disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
-                  >
-                    <span className="material-symbols-outlined text-[16px]">redo</span>
-                  </button>
-                </div>
                 {workspacePrefsOpen && (
                   <div
                     ref={workspacePrefsRef}
@@ -2289,16 +2270,16 @@ export function StudioWorkspaceView() {
                 <div
                   data-layout-preset={workspaceLayout.preset}
                   data-toolbar-anchor={workspaceLayout.toolbarAnchor}
-                  className="w-full h-full flex items-stretch justify-center gap-2 min-h-0"
+                  className="w-full flex-1 min-h-0 flex items-stretch justify-center gap-2"
                 >
                   {/* Painel Esquerdo Real (Dual-Studio em Desktop e Tablet/Mobile Paisagem md+) */}
                   {workspaceLayout.leftPanelOpen && workspaceLayout.preset !== 'focus' && (
                     <aside
                       aria-label="Painel Esquerdo do Designer"
-                      className="hidden md:flex flex-col w-64 shrink-0 rounded-2xl bg-surface border border-border-subtle shadow-sm overflow-hidden min-h-0"
+                      className="hidden md:flex flex-col w-56 lg:w-64 shrink-0 rounded-2xl bg-surface border border-border-subtle shadow-sm overflow-hidden min-h-0"
                     >
                       <div className="flex items-center justify-between gap-1 px-2 py-2 border-b border-border-subtle shrink-0">
-                        <div className="flex items-center gap-1">
+                        <div className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto no-scrollbar">
                           {([
                             { id: 'images', label: 'Imagens', icon: 'add_photo_alternate' },
                             { id: 'elements', label: 'Elementos', icon: 'category' },
@@ -2308,7 +2289,7 @@ export function StudioWorkspaceView() {
                               key={t.id}
                               type="button"
                               onClick={() => setActiveTab(t.id)}
-                              className={`px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer ${
+                              className={`px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0 whitespace-nowrap ${
                                 activeTab === t.id || (activeTab !== 'images' && activeTab !== 'elements' && activeTab !== 'layers' && t.id === 'layers')
                                   ? 'bg-[#FFCC00] text-black'
                                   : 'text-fg-muted hover:text-fg hover:bg-elevated'
@@ -2351,7 +2332,7 @@ export function StudioWorkspaceView() {
                     </button>
                   )}
 
-                  <div className="flex-1 min-w-0 min-h-0 flex items-center justify-center">
+                  <div className="relative flex-1 min-w-0 min-h-0 self-stretch flex flex-col items-center justify-center overflow-hidden">
                     <StudioCanvasStage stageBounds={workspaceLayout.stageBounds} />
                   </div>
 
@@ -2370,10 +2351,10 @@ export function StudioWorkspaceView() {
                   {workspaceLayout.rightPanelOpen && workspaceLayout.preset !== 'focus' && (
                     <aside
                       aria-label="Inspetor de Propriedades"
-                      className="hidden md:flex flex-col w-72 shrink-0 rounded-2xl bg-surface border border-border-subtle shadow-sm overflow-hidden min-h-0"
+                      className="hidden md:flex flex-col w-64 lg:w-72 shrink-0 rounded-2xl bg-surface border border-border-subtle shadow-sm overflow-hidden min-h-0"
                     >
                       <div className="flex items-center justify-between gap-1 px-2 py-2 border-b border-border-subtle shrink-0">
-                        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                        <div className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto no-scrollbar">
                           {([
                             { id: 'edition', label: 'Ajustar', icon: 'tune' },
                             { id: 'texts', label: 'Texto', icon: 'title' },
@@ -2850,8 +2831,9 @@ export function StudioWorkspaceView() {
               'p-1.5',
               'shadow-xl',
               'overflow-hidden',
-              workspaceLayout.toolbarAnchor === 'left' && 'order-1 w-[62px] sm:w-[72px] h-full flex flex-col',
-              workspaceLayout.toolbarAnchor === 'right' && 'order-2 w-[62px] sm:w-[72px] h-full flex flex-col',
+              workspaceLayout.preset === 'dual-studio' && 'md:hidden',
+              workspaceLayout.toolbarAnchor === 'left' && 'order-2 w-full md:order-1 md:w-[72px] md:self-stretch md:flex md:flex-col',
+              workspaceLayout.toolbarAnchor === 'right' && 'order-2 w-full md:w-[72px] md:self-stretch md:flex md:flex-col',
               workspaceLayout.toolbarAnchor === 'top' && 'order-1 w-full',
               workspaceLayout.toolbarAnchor === 'bottom' && 'order-2 w-full',
               workspaceLayout.toolbarAnchor === 'floating' && 'absolute bottom-3 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100%-1.5rem)] w-auto'
@@ -2865,7 +2847,7 @@ export function StudioWorkspaceView() {
                 '[scrollbar-width:none]',
                 '[&::-webkit-scrollbar]:hidden',
                 workspaceLayout.toolbarAnchor === 'left' || workspaceLayout.toolbarAnchor === 'right'
-                  ? 'flex-col items-center justify-start overflow-y-auto h-full py-1'
+                  ? 'flex-row items-center justify-start overflow-x-auto md:flex-col md:overflow-y-auto md:h-full md:py-1 px-1 md:px-0'
                   : 'flex-row items-center justify-start overflow-x-auto snap-x snap-mandatory px-1'
               )}
               style={

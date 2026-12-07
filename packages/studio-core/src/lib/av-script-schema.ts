@@ -23,6 +23,7 @@ export interface AvScriptRow {
   id: string;
   orderKey: string;
   sceneNumber?: number;
+  sceneName?: string;
   cells: Record<string, AvScriptCell>;
 }
 
@@ -178,6 +179,7 @@ function normalizeAvScriptDocument(doc: Partial<AvScriptDocument>): AvScriptDocu
           id: r.id,
           orderKey: r.orderKey || generateOrderKeyBetween(index === 0 ? null : `a${index - 1}`, null),
           sceneNumber: index + 1,
+          sceneName: typeof r.sceneName === 'string' && r.sceneName.trim() ? r.sceneName.trim() : undefined,
           cells: r.cells && typeof r.cells === 'object' ? { ...r.cells } : {},
         }))
     : [];
@@ -284,8 +286,11 @@ export function avScriptToMarkdown(doc: AvScriptDocument): string {
   lines.push(`| ${headers.map(() => '---').join(' | ')} |`);
 
   normalized.rows.forEach((row, idx) => {
+    const sceneLabel = row.sceneName
+      ? `${idx + 1} — ${row.sceneName.replace(/\|/g, '\\|')}`
+      : String(idx + 1);
     const rowValues = [
-      String(idx + 1),
+      sceneLabel,
       ...normalized.columns.map((col) => {
         const val = row.cells[col.id]?.value ?? '';
         return val.replace(/\r?\n/g, '<br/>').replace(/\|/g, '\\|');
@@ -341,7 +346,7 @@ function mergeColumnsThreeWay(
 }
 
 function rowContentSignature(row: AvScriptRow): string {
-  return JSON.stringify({ orderKey: row.orderKey, cells: row.cells });
+  return JSON.stringify({ orderKey: row.orderKey, sceneName: row.sceneName ?? '', cells: row.cells });
 }
 
 /**
@@ -435,9 +440,22 @@ export function mergeAvScriptThreeWay(
         }
       }
 
+      const baseSceneName = b?.sceneName ?? '';
+      const oursSceneName = o.sceneName ?? '';
+      const theirsSceneName = t.sceneName ?? '';
+      const mergedSceneName =
+        oursSceneName === theirsSceneName
+          ? oursSceneName
+          : oursSceneName === baseSceneName
+            ? theirsSceneName
+            : theirsSceneName === baseSceneName
+              ? oursSceneName
+              : oursSceneName;
+
       mergedRows.push({
         id: rowId,
         orderKey,
+        ...(mergedSceneName ? { sceneName: mergedSceneName } : {}),
         cells: mergedCells,
       });
     }

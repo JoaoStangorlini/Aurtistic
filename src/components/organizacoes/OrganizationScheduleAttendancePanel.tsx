@@ -454,7 +454,7 @@ export function OrganizationScheduleAttendancePanel({
               Clique em qualquer período para alternar entre <strong className="text-fg">Vou</strong> e{' '}
               <strong className="text-fg">Não vou</strong>.
             </span>
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-4 flex-wrap">
               <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[var(--md-sys-color-primary)]">
                 <span className="w-2.5 h-2.5 rounded-full bg-[var(--md-sys-color-primary)]" />
                 Vou
@@ -462,6 +462,10 @@ export function OrganizationScheduleAttendancePanel({
               <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-fg-muted">
                 <span className="w-2.5 h-2.5 rounded-full border border-border-subtle bg-app" />
                 Não vou
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[var(--md-sys-color-secondary)]">
+                <span className="w-2 h-2 rounded-full bg-[var(--md-sys-color-secondary)]" />
+                • Hoje
               </span>
             </div>
           </div>

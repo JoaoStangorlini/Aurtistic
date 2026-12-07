@@ -14,6 +14,9 @@ function getInitialNotificationState(): NotificationPermission | 'unsupported' {
 }
 
 const STORAGE_KEY = 'aurtistic_self_care_expanded';
+const PRIVACY_MASK_KEY = 'aurtistic_care_privacy_masked';
+const START_MASKED_KEY = 'aurtistic_care_start_masked';
+const CARE_PRIVACY_EVENT = 'aurtistic:care-privacy-changed';
 
 function getStoredExpanded(defaultExpanded: boolean): boolean {
   if (typeof window === 'undefined') return defaultExpanded;
@@ -46,7 +49,54 @@ export function SelfCareHub({ defaultExpanded = false }: { defaultExpanded?: boo
   } = useSelfCareAlarms();
 
   const [isExpanded, setIsExpanded] = useState<boolean>(() => getStoredExpanded(defaultExpanded));
+  const [isPrivacyMasked, setIsPrivacyMasked] = useState<boolean>(false);
+  const [startPrivacyMasked, setStartPrivacyMasked] = useState<boolean>(false);
   const openedTemporarilyByTourRef = React.useRef(false);
+
+  React.useEffect(() => {
+    try {
+      const startClosed = localStorage.getItem(START_MASKED_KEY) === 'true';
+      setStartPrivacyMasked(startClosed);
+      if (startClosed || localStorage.getItem(PRIVACY_MASK_KEY) === 'true') {
+        setIsPrivacyMasked(true);
+      }
+    } catch {}
+
+    const syncPrivacy = () => {
+      try {
+        setStartPrivacyMasked(localStorage.getItem(START_MASKED_KEY) === 'true');
+        setIsPrivacyMasked(localStorage.getItem(PRIVACY_MASK_KEY) === 'true');
+      } catch {}
+    };
+    window.addEventListener(CARE_PRIVACY_EVENT, syncPrivacy);
+    return () => window.removeEventListener(CARE_PRIVACY_EVENT, syncPrivacy);
+  }, []);
+
+  const togglePrivacyMask = () => {
+    setIsPrivacyMasked((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(PRIVACY_MASK_KEY, String(next));
+        window.dispatchEvent(new Event(CARE_PRIVACY_EVENT));
+      } catch {}
+      return next;
+    });
+  };
+
+  const toggleStartPrivacyMasked = () => {
+    setStartPrivacyMasked((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(START_MASKED_KEY, String(next));
+        if (next) {
+          localStorage.setItem(PRIVACY_MASK_KEY, 'true');
+          setIsPrivacyMasked(true);
+        }
+        window.dispatchEvent(new Event(CARE_PRIVACY_EVENT));
+      } catch {}
+      return next;
+    });
+  };
 
   const toggleExpanded = () => {
     openedTemporarilyByTourRef.current = false;
@@ -136,11 +186,11 @@ export function SelfCareHub({ defaultExpanded = false }: { defaultExpanded?: boo
       className="mb-4 rounded-2xl border border-border-subtle bg-surface p-3 sm:p-4 shadow-sm transition-all"
     >
       {/* Topo do Hub de Cuidados: Barra Compacta & Expansível */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3">
+      <div className={isExpanded ? 'flex flex-col gap-3' : 'flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3'}>
         <button
           type="button"
           onClick={toggleExpanded}
-          className="flex items-center gap-2.5 text-left group min-w-0"
+          className="flex items-start sm:items-center gap-2.5 text-left group min-w-0 w-full"
         >
           <div className="w-8 h-8 rounded-xl bg-accent-primary/15 border border-accent-primary/30 flex items-center justify-center text-accent-primary shrink-0 group-hover:scale-105 transition-transform">
             <span className="material-symbols-outlined text-[18px]">spa</span>
@@ -152,6 +202,13 @@ export function SelfCareHub({ defaultExpanded = false }: { defaultExpanded?: boo
               </span>
               <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-elevated text-fg-secondary">
                 Neurodivergente
+              </span>
+              <span
+                className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 flex items-center gap-1"
+                title="Dados de rotina e saúde cifrados localmente com WebCrypto AES-256-GCM"
+              >
+                <span className="material-symbols-outlined text-[11px]">verified_user</span>
+                <span>Criptografia Local</span>
               </span>
               {isHyperfocusActive && (
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-accent-secondary text-on-accent-secondary flex items-center gap-1">
@@ -180,19 +237,19 @@ export function SelfCareHub({ defaultExpanded = false }: { defaultExpanded?: boo
                     {configs.some((c) => c.key === 'hydration' && c.enabled) && (
                       <span className="text-[10px] px-2 py-0.5 rounded-md bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/20 flex items-center gap-1">
                         <span className="material-symbols-outlined text-[11px]">water_drop</span>
-                        {waterCount}/{waterGoal}
+                        {isPrivacyMasked ? '••/••' : `${waterCount}/${waterGoal}`}
                       </span>
                     )}
                     {configs.some((c) => c.key === 'nutrition_meals' && c.enabled) && (
                       <span className="text-[10px] px-2 py-0.5 rounded-md bg-orange-500/10 text-orange-700 dark:text-orange-300 border border-orange-500/20 flex items-center gap-1">
                         <span className="material-symbols-outlined text-[11px]">soup_kitchen</span>
-                        {mealsCount}/{mealsGoal}
+                        {isPrivacyMasked ? '••/••' : `${mealsCount}/${mealsGoal}`}
                       </span>
                     )}
                     {configs.some((c) => c.key === 'eye_rest_20_20_20' && c.enabled) && (
                       <span className="text-[10px] px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20 flex items-center gap-1">
                         <span className="material-symbols-outlined text-[11px]">visibility</span>
-                        {dailyLog.eyeRestsDone || 0}
+                        {isPrivacyMasked ? '••' : (dailyLog.eyeRestsDone || 0)}
                       </span>
                     )}
                     {configs.some((c) => c.key === 'medication' && c.enabled) && (
@@ -204,7 +261,7 @@ export function SelfCareHub({ defaultExpanded = false }: { defaultExpanded?: boo
                         }`}
                       >
                         <span className="material-symbols-outlined text-[11px]">medication</span>
-                        {dailyLog.medsTaken ? 'Tomado' : 'Pendente'}
+                        {isPrivacyMasked ? '••••••' : (dailyLog.medsTaken ? 'Tomado' : 'Pendente')}
                       </span>
                     )}
                     {configs
@@ -215,7 +272,7 @@ export function SelfCareHub({ defaultExpanded = false }: { defaultExpanded?: boo
                           className="text-[10px] px-2 py-0.5 rounded-md bg-purple-500/10 text-purple-700 dark:text-purple-300 border border-purple-500/20 flex items-center gap-1"
                         >
                           <span className="material-symbols-outlined text-[11px]">{c.icon || 'alarm'}</span>
-                          <span>{c.name}</span>
+                          <span>{isPrivacyMasked ? '••••••' : c.name}</span>
                         </span>
                       ))}
                   </>
@@ -225,18 +282,18 @@ export function SelfCareHub({ defaultExpanded = false }: { defaultExpanded?: boo
           </div>
         </button>
 
-        {/* Ações da Direita */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        {/* Ações */}
+        <div className={`flex flex-wrap items-center gap-1.5 ${isExpanded ? 'w-full justify-start pt-0.5' : 'shrink-0'}`}>
           {isExpanded ? (
             <>
               {/* Botão Testar Som */}
               <button
                 type="button"
                 onClick={() => playSound('zen_bell')}
-                className="text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--fg-secondary)] hover:text-[var(--fg)] border border-[var(--border-subtle)] flex items-center gap-1 transition-colors"
+                className="text-[11px] font-medium px-2 py-1 rounded-lg bg-transparent hover:bg-[var(--bg-hover)] text-[var(--fg-muted)] hover:text-[var(--fg-secondary)] border border-transparent hover:border-[var(--border-subtle)] flex items-center gap-1 transition-colors cursor-pointer"
                 title="Testar sintetizador Web Audio nativo"
               >
-                <span className="material-symbols-outlined text-[14px] text-[var(--accent-secondary,#FFCC00)]">volume_up</span>
+                <span className="material-symbols-outlined text-[14px] opacity-80">volume_up</span>
                 <span className="hidden sm:inline">Testar Som</span>
               </button>
 
@@ -245,7 +302,7 @@ export function SelfCareHub({ defaultExpanded = false }: { defaultExpanded?: boo
                 <button
                   type="button"
                   onClick={deactivateHyperfocus}
-                  className="text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border border-amber-500/40 flex items-center gap-1 transition-colors"
+                  className="text-[11px] font-semibold px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border border-amber-500/40 flex items-center gap-1 transition-colors cursor-pointer"
                   title="Desativar modo hiperfoco"
                 >
                   <span className="material-symbols-outlined text-[14px]">pause_circle</span>
@@ -255,10 +312,10 @@ export function SelfCareHub({ defaultExpanded = false }: { defaultExpanded?: boo
                 <button
                   type="button"
                   onClick={() => activateHyperfocus(60)}
-                  className="text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--fg-secondary)] hover:text-[var(--fg)] border border-[var(--border-subtle)] flex items-center gap-1 transition-colors"
+                  className="text-[11px] font-medium px-2 py-1 rounded-lg bg-transparent hover:bg-[var(--bg-hover)] text-[var(--fg-muted)] hover:text-[var(--fg-secondary)] border border-transparent hover:border-[var(--border-subtle)] flex items-center gap-1 transition-colors cursor-pointer"
                   title="Pausar alertas leves por 60 min"
                 >
-                  <span className="material-symbols-outlined text-[14px]">psychology</span>
+                  <span className="material-symbols-outlined text-[14px] opacity-80">psychology</span>
                   <span className="hidden sm:inline">Hiperfoco 1h</span>
                 </button>
               )}
@@ -267,10 +324,10 @@ export function SelfCareHub({ defaultExpanded = false }: { defaultExpanded?: boo
               <button
                 type="button"
                 onClick={() => setIsNewCareModalOpen(true)}
-                className="text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--fg-secondary)] hover:text-[var(--fg)] border border-[var(--border-subtle)] flex items-center gap-1 transition-colors"
+                className="text-[11px] font-medium px-2 py-1 rounded-lg bg-transparent hover:bg-[var(--bg-hover)] text-[var(--fg-muted)] hover:text-[var(--fg-secondary)] border border-transparent hover:border-[var(--border-subtle)] flex items-center gap-1 transition-colors cursor-pointer"
                 title="Criar novo alarme de autocuidado"
               >
-                <span className="material-symbols-outlined text-[14px] text-[var(--accent-primary)]">add</span>
+                <span className="material-symbols-outlined text-[14px] opacity-80">add</span>
                 <span className="hidden sm:inline">Novo Cuidado</span>
               </button>
 
@@ -278,10 +335,10 @@ export function SelfCareHub({ defaultExpanded = false }: { defaultExpanded?: boo
                 <button
                   type="button"
                   onClick={handleRequestNotifications}
-                  className="text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--fg-secondary)] hover:text-[var(--fg)] border border-[var(--border-subtle)] flex items-center gap-1 transition-colors"
+                  className="text-[11px] font-medium px-2 py-1 rounded-lg bg-transparent hover:bg-[var(--bg-hover)] text-[var(--fg-muted)] hover:text-[var(--fg-secondary)] border border-transparent hover:border-[var(--border-subtle)] flex items-center gap-1 transition-colors cursor-pointer"
                   title="Permitir notificações do navegador em segundo plano"
                 >
-                  <span className="material-symbols-outlined text-[14px] text-amber-400">
+                  <span className="material-symbols-outlined text-[14px] opacity-80">
                     notifications_active
                   </span>
                   <span className="hidden sm:inline">Alertas</span>
@@ -308,6 +365,41 @@ export function SelfCareHub({ defaultExpanded = false }: { defaultExpanded?: boo
               <span className="material-symbols-outlined text-[18px]">add</span>
             </button>
           )}
+
+          {/* Olho de Privacidade + Iniciar Fechado */}
+          {isExpanded && (
+            <button
+              type="button"
+              onClick={toggleStartPrivacyMasked}
+              aria-pressed={startPrivacyMasked}
+              title="Quando ativo, Cuidados inicia sempre fechado/oculto ao abrir a página"
+              className={`text-[11px] font-medium px-2 py-1 rounded-lg border flex items-center gap-1 transition-colors cursor-pointer ${
+                startPrivacyMasked
+                  ? 'bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/40'
+                  : 'bg-transparent text-[var(--fg-muted)] hover:text-[var(--fg-secondary)] border-transparent hover:border-[var(--border-subtle)] hover:bg-[var(--bg-hover)]'
+              }`}
+            >
+              <span className="material-symbols-outlined text-[14px]">
+                {startPrivacyMasked ? 'lock' : 'lock_open'}
+              </span>
+              <span className="hidden md:inline">Iniciar fechado</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={togglePrivacyMask}
+            aria-pressed={isPrivacyMasked}
+            title={isPrivacyMasked ? 'Revelar dados de Cuidados' : 'Ocultar dados de Cuidados (Olho de Privacidade)'}
+            className={`p-1.5 rounded-lg border transition-colors cursor-pointer flex items-center gap-1 ${
+              isPrivacyMasked
+                ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40'
+                : 'border-transparent text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--bg-hover)]'
+            }`}
+          >
+            <span className="material-symbols-outlined text-[18px]">
+              {isPrivacyMasked ? 'visibility_off' : 'visibility'}
+            </span>
+          </button>
 
           {/* Botão de Expandir / Recolher com Chevron Animado */}
           <button
@@ -372,7 +464,7 @@ export function SelfCareHub({ defaultExpanded = false }: { defaultExpanded?: boo
                     <div className="min-w-0">
                       <span className="text-[10px] text-[var(--fg-muted)] block">Água</span>
                       <span className="text-xs font-bold text-[var(--fg)]">
-                        {waterCount}/{waterGoal} copos
+                        {isPrivacyMasked ? '••/•• copos' : `${waterCount}/${waterGoal} copos`}
                       </span>
                     </div>
                   </div>
@@ -397,7 +489,7 @@ export function SelfCareHub({ defaultExpanded = false }: { defaultExpanded?: boo
                     <div className="min-w-0">
                       <span className="text-[10px] text-[var(--fg-muted)] block">Visão 20-20</span>
                       <span className="text-xs font-bold text-[var(--fg)]">
-                        {dailyLog.eyeRestsDone || 0} feitas
+                        {isPrivacyMasked ? '•• feitas' : `${dailyLog.eyeRestsDone || 0} feitas`}
                       </span>
                     </div>
                   </div>
@@ -422,7 +514,7 @@ export function SelfCareHub({ defaultExpanded = false }: { defaultExpanded?: boo
                     <div className="min-w-0">
                       <span className="text-[10px] text-[var(--fg-muted)] block">Refeições</span>
                       <span className="text-xs font-bold text-[var(--fg)]">
-                        {mealsCount}/{mealsGoal} feitas
+                        {isPrivacyMasked ? '••/•• feitas' : `${mealsCount}/${mealsGoal} feitas`}
                       </span>
                     </div>
                   </div>
@@ -447,7 +539,7 @@ export function SelfCareHub({ defaultExpanded = false }: { defaultExpanded?: boo
                     <div className="min-w-0">
                       <span className="text-[10px] text-[var(--fg-muted)] block">Alongar</span>
                       <span className="text-xs font-bold text-[var(--fg)]">
-                        {dailyLog.stretchesDone || 0} vezes
+                        {isPrivacyMasked ? '•• vezes' : `${dailyLog.stretchesDone || 0} vezes`}
                       </span>
                     </div>
                   </div>
@@ -472,7 +564,7 @@ export function SelfCareHub({ defaultExpanded = false }: { defaultExpanded?: boo
                     <div className="min-w-0">
                       <span className="text-[10px] text-[var(--fg-muted)] block">Banheiro</span>
                       <span className="text-xs font-bold text-[var(--fg)]">
-                        {dailyLog.bathroomChecksDone || 0} vezes
+                        {isPrivacyMasked ? '•• vezes' : `${dailyLog.bathroomChecksDone || 0} vezes`}
                       </span>
                     </div>
                   </div>
@@ -505,7 +597,7 @@ export function SelfCareHub({ defaultExpanded = false }: { defaultExpanded?: boo
                     <div className="min-w-0">
                       <span className="text-[10px] text-[var(--fg-muted)] block">Remédios</span>
                       <span className="text-xs font-bold text-[var(--fg)]">
-                        {dailyLog.medsTaken ? 'Tomado ✓' : 'Pendente'}
+                        {isPrivacyMasked ? '••••••' : (dailyLog.medsTaken ? 'Tomado ✓' : 'Pendente')}
                       </span>
                     </div>
                   </div>

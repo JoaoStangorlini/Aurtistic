@@ -1,6 +1,12 @@
 // Este programa é um software livre (Licença AGPLv3)
 'use client';
 
+import {
+  decryptCarePayload,
+  encryptCarePayload,
+  isEncryptedCarePayload,
+} from './care-crypto';
+
 export type SelfCarePillarKey =
   | 'medication'
   | 'eye_rest_20_20_20'
@@ -139,7 +145,7 @@ export function loadSelfCareConfigs(): SelfCareAlarmConfig[] {
   if (typeof window === 'undefined') return DEFAULT_SELF_CARE_CONFIGS;
   try {
     const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
-    if (raw) {
+    if (raw && !isEncryptedCarePayload(raw)) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) return parsed;
     }
@@ -151,16 +157,40 @@ export function loadSelfCareConfigs(): SelfCareAlarmConfig[] {
   return DEFAULT_SELF_CARE_CONFIGS;
 }
 
-export function saveSelfCareConfigs(configs: SelfCareAlarmConfig[]): void {
-  if (typeof window === 'undefined') return;
+export async function hydrateSelfCareConfigs(): Promise<SelfCareAlarmConfig[]> {
+  if (typeof window === 'undefined') return DEFAULT_SELF_CARE_CONFIGS;
   try {
-    localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(configs));
-  } catch {}
+    if (localStorage.getItem(LEGACY_STORAGE_KEY)) {
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
+    }
+    const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
+    if (!raw) return DEFAULT_SELF_CARE_CONFIGS;
+    const { data, migratedFromPlaintext } = await decryptCarePayload<SelfCareAlarmConfig[]>(raw);
+    if (!Array.isArray(data)) return DEFAULT_SELF_CARE_CONFIGS;
+    if (migratedFromPlaintext) {
+      const encrypted = await encryptCarePayload(data);
+      localStorage.setItem(CONFIG_STORAGE_KEY, encrypted);
+    }
+    return data;
+  } catch (err) {
+    console.error('[self-care-config] Falha ao decifrar configurações locais:', err);
+    return DEFAULT_SELF_CARE_CONFIGS;
+  }
 }
 
-export function loadDailySelfCareLog(): SelfCareDailyLog {
-  const today = getTodayKey();
-  const defaultLog: SelfCareDailyLog = {
+export function saveSelfCareConfigs(configs: SelfCareAlarmConfig[]): void {
+  if (typeof window === 'undefined') return;
+  void encryptCarePayload(configs)
+    .then((encrypted) => {
+      localStorage.setItem(CONFIG_STORAGE_KEY, encrypted);
+    })
+    .catch((err) => {
+      console.error('[self-care-config] Falha ao cifrar configurações locais:', err);
+    });
+}
+
+function buildDefaultDailyLog(today: string): SelfCareDailyLog {
+  return {
     date: today,
     waterGlasses: 0,
     waterGoal: 8,
@@ -171,11 +201,16 @@ export function loadDailySelfCareLog(): SelfCareDailyLog {
     mealsGoal: 4,
     medsTaken: false,
   };
+}
+
+export function loadDailySelfCareLog(): SelfCareDailyLog {
+  const today = getTodayKey();
+  const defaultLog = buildDefaultDailyLog(today);
 
   if (typeof window === 'undefined') return defaultLog;
   try {
     const raw = localStorage.getItem(DAILY_LOG_STORAGE_KEY);
-    if (raw) {
+    if (raw && !isEncryptedCarePayload(raw)) {
       const parsed = JSON.parse(raw) as SelfCareDailyLog;
       if (parsed.date === today) {
         return { ...defaultLog, ...parsed };
@@ -185,9 +220,35 @@ export function loadDailySelfCareLog(): SelfCareDailyLog {
   return defaultLog;
 }
 
+export async function hydrateDailySelfCareLog(): Promise<SelfCareDailyLog> {
+  const today = getTodayKey();
+  const defaultLog = buildDefaultDailyLog(today);
+
+  if (typeof window === 'undefined') return defaultLog;
+  try {
+    const raw = localStorage.getItem(DAILY_LOG_STORAGE_KEY);
+    if (!raw) return defaultLog;
+    const { data, migratedFromPlaintext } = await decryptCarePayload<SelfCareDailyLog>(raw);
+    if (migratedFromPlaintext && data) {
+      const encrypted = await encryptCarePayload(data);
+      localStorage.setItem(DAILY_LOG_STORAGE_KEY, encrypted);
+    }
+    if (data && data.date === today) {
+      return { ...defaultLog, ...data };
+    }
+  } catch (err) {
+    console.error('[self-care-config] Falha ao decifrar registro diário local:', err);
+  }
+  return defaultLog;
+}
+
 export function saveDailySelfCareLog(log: SelfCareDailyLog): void {
   if (typeof window === 'undefined') return;
-  try {
-    localStorage.setItem(DAILY_LOG_STORAGE_KEY, JSON.stringify(log));
-  } catch {}
+  void encryptCarePayload(log)
+    .then((encrypted) => {
+      localStorage.setItem(DAILY_LOG_STORAGE_KEY, encrypted);
+    })
+    .catch((err) => {
+      console.error('[self-care-config] Falha ao cifrar registro diário local:', err);
+    });
 }

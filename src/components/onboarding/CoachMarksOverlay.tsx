@@ -166,7 +166,7 @@ export function CoachMarksOverlay() {
     };
 
     window.addEventListener('resize', handleResize);
-    window.addEventListener('scroll', handleResize, true);
+    window.addEventListener('scroll', handleResize, { passive: true, capture: true });
     window.addEventListener('keydown', handleKeyDown);
 
     return () => {

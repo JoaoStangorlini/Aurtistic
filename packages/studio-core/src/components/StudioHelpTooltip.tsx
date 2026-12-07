@@ -110,7 +110,7 @@ export function StudioHelpTooltip({
     document.addEventListener('touchstart', handleOutside, { passive: true });
     window.addEventListener('keydown', handleKey);
     window.addEventListener('resize', handleScrollOrResize);
-    window.addEventListener('scroll', handleScrollOrResize, true);
+    window.addEventListener('scroll', handleScrollOrResize, { passive: true, capture: true });
     return () => {
       document.removeEventListener('mousedown', handleOutside);
       document.removeEventListener('touchstart', handleOutside);

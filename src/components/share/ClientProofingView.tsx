@@ -432,6 +432,11 @@ export function ClientProofingView({
         ...f,
         name: f.title || f.filename,
         mimeType: f.mime_type || undefined,
+        modifiedAt:
+          ((f.exif_data as Record<string, unknown> | null)?.DateTimeOriginal as string | undefined) ||
+          f.captured_at ||
+          f.updated_at ||
+          f.created_at,
       })),
       sortPref
     );
@@ -769,7 +774,7 @@ export function ClientProofingView({
                   if (index % masonryCols !== colIdx) return null;
                   return (
                     <ProofingMasonryCard
-                      key={item.relative_path}
+                      key={`${token}:${item.relative_path}`}
                       item={item}
                       index={index}
                       isSelected={selectedPaths.has(item.relative_path)}

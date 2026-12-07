@@ -96,6 +96,10 @@ import {
   VaultContextMenu,
   type FolderCustomMeta,
 } from './VaultContextMenu';
+import {
+  DEFAULT_ROOT_VAULT_FOLDERS,
+  validateFolderMoveTarget,
+} from '@/lib/vault/folder-move-utils';
 import { VaultActionDialog } from './VaultActionDialog';
 
 export interface UserOrganizationVaultOption {
@@ -477,6 +481,8 @@ export function UserVaultWorkspace({
   const [personalUsedBytes, setPersonalUsedBytes] = useState(profile.used_bytes || 0);
   const activeScopeOrgIdRef = useRef<string | null>(initialOrgId || null);
   const dirAbortRef = useRef<AbortController | null>(null);
+  const skipNextEffectLoadRef = useRef<{ folder: string; orgId: string | null } | null>(null);
+  const activeFolderRef = useRef<string>('');
   const [isEdgeOnline, setIsEdgeOnline] = useState<boolean | null>(null);
   const [isHdConnected, setIsHdConnected] = useState<boolean | null>(null);
   const [loadingDir, setLoadingDir] = useState(false);
@@ -890,6 +896,11 @@ export function UserVaultWorkspace({
     type: 'file' | 'folder' | 'selection' | 'background';
     entry?: EdgeVaultEntry;
   } | null>(null);
+  const [cutClipboard, setCutClipboard] = useState<{
+    entry: EdgeVaultEntry;
+    scopeKey: string;
+  } | null>(null);
+  const [isPastingFolder, setIsPastingFolder] = useState(false);
 
   // Metadados Visuais de Pastas (Cores, Ícones Customizados e Favoritos)
   const metaStorageKey = `aurtistic_vault_folder_meta_${selectedOrgId || 'personal'}`;
@@ -1390,6 +1401,8 @@ export function UserVaultWorkspace({
           return;
         }
 
+        skipNextEffectLoadRef.current = { folder: res.currentFolder, orgId: reqOrgId };
+        activeFolderRef.current = res.currentFolder;
         setCurrentFolder(res.currentFolder);
         setSelectedPaths(new Set());
         setBreadcrumbs(
@@ -1643,15 +1656,42 @@ export function UserVaultWorkspace({
   }, []);
 
   useEffect(() => {
-    const controller = new AbortController();
+    activeFolderRef.current = currentFolder;
+  }, [currentFolder]);
+
+  useEffect(() => {
     // Abort auto-reload while switching between personal/org scope to avoid race condition
-    if (switchingScope) return () => controller.abort();
-    if (selectedOrgId && !activeTicket) return () => controller.abort();
+    if (switchingScope) {
+      dirAbortRef.current?.abort();
+      return;
+    }
+    if (selectedOrgId && !activeTicket) {
+      dirAbortRef.current?.abort();
+      return;
+    }
     const reqOrgId = selectedOrgId || null;
+    if (
+      skipNextEffectLoadRef.current &&
+      skipNextEffectLoadRef.current.folder === currentFolder &&
+      skipNextEffectLoadRef.current.orgId === reqOrgId
+    ) {
+      skipNextEffectLoadRef.current = null;
+      return;
+    }
+    dirAbortRef.current?.abort();
+    const controller = new AbortController();
+    dirAbortRef.current = controller;
+    const reqFolder = currentFolder;
     if (activeTab === 'vault' && (isApprovedForStorage || profile.storage_role === 'admin')) {
-      fetchTenantDirectory(currentFolder, activeTicket, { serverUrl, signal: controller.signal })
+      fetchTenantDirectory(reqFolder, activeTicket, { serverUrl, signal: controller.signal })
         .then((res) => {
-          if (controller.signal.aborted || activeScopeOrgIdRef.current !== reqOrgId) return;
+          if (
+            controller.signal.aborted ||
+            activeScopeOrgIdRef.current !== reqOrgId ||
+            activeFolderRef.current !== reqFolder
+          ) {
+            return;
+          }
           setIsEdgeOnline(true);
           if (typeof res.hdConnected === 'boolean') {
             setIsHdConnected(res.hdConnected);
@@ -1669,7 +1709,9 @@ export function UserVaultWorkspace({
             return;
           }
 
-          setCurrentFolder(res.currentFolder);
+          skipNextEffectLoadRef.current = { folder: res.currentFolder, orgId: reqOrgId };
+        activeFolderRef.current = res.currentFolder;
+        setCurrentFolder(res.currentFolder);
           setSelectedPaths(new Set());
           setBreadcrumbs(
             res.breadcrumbs || [
@@ -1727,7 +1769,14 @@ export function UserVaultWorkspace({
           setLoadingDir(false);
         })
         .catch((err: unknown) => {
-          if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
+          if (
+            controller.signal.aborted ||
+            (err instanceof Error && err.name === 'AbortError') ||
+            activeScopeOrgIdRef.current !== reqOrgId ||
+            activeFolderRef.current !== reqFolder
+          ) {
+            return;
+          }
           setIsEdgeOnline(false);
           const fallback = resolveFallbackFolderListing(currentFolder);
           if (fallback.files.length > 0 || fallback.folders.length > 0 || Boolean(currentFolder)) {
@@ -2302,6 +2351,93 @@ export function UserVaultWorkspace({
     }
   };
 
+  const handleCutFolder = useCallback(
+    (entry: EdgeVaultEntry) => {
+      if (entry.kind !== 'folder' || entry.isShortcut) return;
+      if ((DEFAULT_ROOT_VAULT_FOLDERS as readonly string[]).includes(entry.relativePath)) {
+        setDirError('As 4 pastas raiz padrão não podem ser movidas.');
+        return;
+      }
+      setCutClipboard({
+        entry,
+        scopeKey: selectedOrgId || 'personal',
+      });
+    },
+    [selectedOrgId]
+  );
+
+  const handleCancelCut = useCallback(() => {
+    setCutClipboard(null);
+  }, []);
+
+  const handlePasteFolderHere = useCallback(
+    async (conflictStrategy: 'fail' | 'auto_rename' = 'fail') => {
+      if (!cutClipboard || isPastingFolder || !activeTicket) return;
+      const currentScopeKey = selectedOrgId || 'personal';
+      if (cutClipboard.scopeKey !== currentScopeKey) {
+        setDirError('Não é possível colar uma pasta entre cofres diferentes (Pessoal vs Organização).');
+        return;
+      }
+
+      const check = validateFolderMoveTarget(cutClipboard.entry.relativePath, currentFolder);
+      if (!check.ok) {
+        setDirError(check.error);
+        return;
+      }
+
+      setIsPastingFolder(true);
+      try {
+        const mutation = await renameOrMoveTenantEntryDirect({
+          oldPath: check.oldPath,
+          newPath: check.newPath,
+          ticket: activeTicket,
+          serverUrl,
+          action: 'move',
+          conflictStrategy,
+        });
+
+        const finalNewPath = mutation.item?.relativePath || check.newPath;
+
+        void syncUserFileIndexAction({
+          mutation,
+          organizationId: selectedOrgId || undefined,
+        }).catch((e) => console.warn('Sync Supabase move warning:', e));
+
+        await cascadeFolderUpdateAction({
+          oldPath: check.oldPath,
+          newPath: finalNewPath,
+          organizationId: selectedOrgId || undefined,
+          folderIsPortignored: (mutation.item as EdgeVaultEntry & { isPortignored?: boolean })?.isPortignored,
+          portignoreUpdates: mutation.portignore_updates,
+        }).catch((e) => console.warn('Cascade Supabase move warning:', e));
+
+        setCutClipboard(null);
+        await loadDirectory(currentFolder, activeTicket, true);
+      } catch (err: unknown) {
+        const errObj = err as Error & { status?: number; code?: string };
+        if (errObj?.status === 409 || errObj?.code === 'NAME_CONFLICT') {
+          setActionDialog({
+            isOpen: true,
+            mode: 'confirm',
+            icon: 'drive_file_move',
+            title: 'Conflito de Nome no Destino',
+            description: `Já existe uma pasta chamada "${check.folderName}" neste destino. Deseja colar renomeando automaticamente?`,
+            confirmLabel: 'Colar Renomeando',
+            onConfirm: () => {
+              setActionDialog((prev) => ({ ...prev, isOpen: false }));
+              void handlePasteFolderHere('auto_rename');
+            },
+          });
+        } else {
+          setDirError(err instanceof Error ? err.message : 'Erro ao mover pasta.');
+        }
+      } finally {
+        setIsPastingFolder(false);
+      }
+    },
+    [activeTicket, currentFolder, cutClipboard, isPastingFolder, loadDirectory, selectedOrgId, serverUrl]
+  );
+
   const handleDeleteEntry = (entry: EdgeVaultEntry) => {
     if (entry.isShortcut) {
       setCcActionWarning(null);
@@ -2775,10 +2911,25 @@ export function UserVaultWorkspace({
       if (e.key === 'Escape') {
         setSelectedPaths(new Set());
         setContextMenu(null);
+        setCutClipboard(null);
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         if (selectedPaths.size > 0) {
           e.preventDefault();
           void handleBatchDelete();
+        }
+      } else if ((e.ctrlKey || e.metaKey) && (e.key === 'x' || e.key === 'X')) {
+        if (activeTab === 'vault' && selectedPaths.size === 1) {
+          const [onlyPath] = Array.from(selectedPaths);
+          const targetFolder = folders.find((f) => f.relativePath === onlyPath);
+          if (targetFolder) {
+            e.preventDefault();
+            handleCutFolder(targetFolder);
+          }
+        }
+      } else if ((e.ctrlKey || e.metaKey) && (e.key === 'v' || e.key === 'V')) {
+        if (activeTab === 'vault' && cutClipboard) {
+          e.preventDefault();
+          void handlePasteFolderHere();
         }
       } else if ((e.ctrlKey || e.metaKey) && (e.key === 'a' || e.key === 'A')) {
         if (activeTab === 'vault') {
@@ -2793,7 +2944,7 @@ export function UserVaultWorkspace({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedPaths, folders, files, activeTab, handleBatchDelete]);
+  }, [selectedPaths, folders, files, activeTab, handleBatchDelete, cutClipboard, handleCutFolder, handlePasteFolderHere]);
 
   const handleRestoreTrashItem = async (item: EdgeTrashItem) => {
     try {
@@ -3104,7 +3255,7 @@ export function UserVaultWorkspace({
             onClick={() => setActiveTab('vault')}
             className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors ${
               activeTab === 'vault'
-                ? 'bg-[#FFCC00] text-[#121212]'
+                ? 'bg-[var(--accent-primary)] text-[var(--on-accent-primary)] shadow-sm'
                 : 'bg-surface text-fg-secondary hover:text-fg hover:bg-surface-hover border border-border-subtle'
             }`}
           >
@@ -3120,7 +3271,7 @@ export function UserVaultWorkspace({
               onClick={() => setActiveTab('projects')}
               className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer ${
                 activeTab === 'projects'
-                  ? 'bg-[#FFCC00] text-[#121212]'
+                  ? 'bg-[var(--accent-primary)] text-[var(--on-accent-primary)] shadow-sm'
                   : 'bg-surface text-fg-secondary hover:text-fg hover:bg-surface-hover border border-border-subtle'
               }`}
             >
@@ -3134,7 +3285,7 @@ export function UserVaultWorkspace({
             onClick={() => setActiveTab('shares')}
             className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors ${
               activeTab === 'shares'
-                ? 'bg-[#FFCC00] text-[#121212]'
+                ? 'bg-[var(--accent-primary)] text-[var(--on-accent-primary)] shadow-sm'
                 : 'bg-surface text-fg-secondary hover:text-fg hover:bg-surface-hover border border-border-subtle'
             }`}
           >
@@ -3150,7 +3301,7 @@ export function UserVaultWorkspace({
             }}
             className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors ${
               activeTab === 'trash'
-                ? 'bg-[#FFCC00] text-[#121212]'
+                ? 'bg-[var(--accent-primary)] text-[var(--on-accent-primary)] shadow-sm'
                 : 'bg-surface text-fg-secondary hover:text-fg hover:bg-surface-hover border border-border-subtle'
             }`}
           >
@@ -3296,7 +3447,7 @@ export function UserVaultWorkspace({
                   onClick={() => handleSetLayoutMode('ide')}
                   className={`shrink-0 px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
                     layoutMode === 'ide'
-                      ? 'bg-[var(--accent-primary)] text-[var(--on-accent-primary)] font-bold shadow-sm ring-1 ring-[#FFCC00]/50'
+                      ? 'bg-[var(--accent-primary)] text-[var(--on-accent-primary)] font-bold shadow-sm'
                       : 'text-fg-secondary hover:text-fg hover:bg-surface-hover'
                   }`}
                   title="Visualização IDE com Árvore Lateral e Abas (Alt+3)"
@@ -3991,9 +4142,11 @@ export function UserVaultWorkspace({
                               }
                             }}
                             className={`group bg-surface hover:bg-surface border rounded-xl p-3 flex items-center justify-between gap-3 cursor-pointer transition-all relative ${
-                              isSelected
-                                ? 'border-[var(--accent-primary)] ring-2 ring-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/5'
-                                : 'border-border-subtle hover:border-[var(--accent-primary)]/50'
+                              cutClipboard?.entry.relativePath === folderPath
+                                ? 'opacity-50 border-dashed border-[var(--accent-primary)]'
+                                : isSelected
+                                  ? 'border-[var(--accent-primary)] ring-2 ring-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/5'
+                                  : 'border-border-subtle hover:border-[var(--accent-primary)]/50'
                             }`}
                             style={customColor ? { borderLeftColor: customColor, borderLeftWidth: '4px' } : undefined}
                           >
@@ -4480,6 +4633,7 @@ export function UserVaultWorkspace({
                           <div
                             key={file.relativePath}
                             data-vault-path={file.relativePath}
+                            style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 220px' }}
                             onClick={(e) => {
                               if (e.ctrlKey || e.metaKey || e.shiftKey || selectedPaths.size > 0) {
                                 handleItemSelect(file.relativePath, e);
@@ -5695,6 +5849,10 @@ export function UserVaultWorkspace({
               : undefined
           }
           onRename={(entry) => void handleRenameEntry(entry)}
+          onCutFolder={(entry) => handleCutFolder(entry)}
+          hasCutClipboard={Boolean(cutClipboard)}
+          cutFolderName={cutClipboard?.entry.name}
+          onPasteFolderHere={() => void handlePasteFolderHere()}
           onDelete={(entry) => void handleDeleteEntry(entry)}
           onBatchDelete={() => void handleBatchDelete()}
           onTogglePin={(entry) => {
@@ -5764,6 +5922,60 @@ export function UserVaultWorkspace({
           onClearSelection={() => setSelectedPaths(new Set())}
         />
       )}
+
+      {/* Barra flutuante de Recortar & Colar Pasta (Wave 4) */}
+      {cutClipboard && activeTab === 'vault' && (() => {
+        const pasteCheck = validateFolderMoveTarget(cutClipboard.entry.relativePath, currentFolder);
+        const isCycle = !pasteCheck.ok && pasteCheck.reason === 'cycle';
+        const isSameLoc = !pasteCheck.ok && pasteCheck.reason === 'same_location';
+        const canPaste = pasteCheck.ok && (selectedOrgId || 'personal') === cutClipboard.scopeKey;
+
+        return (
+          <div
+            role="region"
+            aria-label="Barra de movimentação de pasta"
+            className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-surface/95 backdrop-blur-md border border-amber-500/40 shadow-2xl max-w-[92vw]"
+          >
+            <span className="material-symbols-outlined text-[18px] text-amber-500 shrink-0">
+              content_cut
+            </span>
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-fg truncate max-w-[220px] sm:max-w-[320px]">
+                Recortada: {cutClipboard.entry.name}
+              </p>
+              {isCycle ? (
+                <p className="text-[11px] text-rose-400">
+                  Não é possível colar dentro da própria pasta ou subpasta.
+                </p>
+              ) : isSameLoc ? (
+                <p className="text-[11px] text-fg-muted">
+                  Navegue até outra pasta para colar.
+                </p>
+              ) : (
+                <p className="text-[11px] text-fg-muted truncate">
+                  Destino: /{currentFolder || 'Raiz'}
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={!canPaste || isPastingFolder}
+              onClick={() => void handlePasteFolderHere()}
+              className="px-3 py-1.5 rounded-xl text-xs font-bold bg-[var(--accent-primary)] text-white hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition-opacity cursor-pointer shrink-0"
+            >
+              {isPastingFolder ? 'Movendo...' : 'Colar aqui'}
+            </button>
+            <button
+              type="button"
+              disabled={isPastingFolder}
+              onClick={handleCancelCut}
+              className="px-2.5 py-1.5 rounded-xl text-xs font-medium text-fg-secondary hover:text-fg hover:bg-surface-hover transition-colors cursor-pointer shrink-0"
+            >
+              Cancelar
+            </button>
+          </div>
+        );
+      })()}
 
       {/* Modal de Criação de Atalho Bidirecional com Switch Navegador / Árvore */}
       {isShortcutModalOpen && (

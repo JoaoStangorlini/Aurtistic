@@ -3,6 +3,7 @@ import { createClient } from '@/utils/supabase/server';
 import { getTaskColumns, getUserProfile } from '@/app/(dashboard)/actions';
 import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
+import { decryptTaskList } from '@/lib/task-crypto';
 import AurtisticWorkspaceClient from '@/components/dashboard/AurtisticWorkspaceClient';
 
 export const dynamic = 'force-dynamic';
@@ -87,9 +88,9 @@ export default async function AurtisticPage() {
     <Suspense fallback={<div className="h-full bg-app flex items-center justify-center text-fg">Carregando painel...</div>}>
       <AurtisticWorkspaceClient
         initialProfile={profile}
-        pessoalTasks={pessoalTasks || []}
-        servidorTasks={servidorTasks}
-        labdivTasks={labdivTasks}
+        pessoalTasks={decryptTaskList(pessoalTasks || [])}
+        servidorTasks={decryptTaskList(servidorTasks)}
+        labdivTasks={decryptTaskList(labdivTasks)}
         pessoalEvents={pessoalEvents || []}
         servidorEvents={servidorEvents}
         labdivEvents={labdivEvents}

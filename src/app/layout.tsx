@@ -53,7 +53,17 @@ import { Suspense } from "react";
 import { AurtisticMediaProvider } from "@/components/media/AurtisticMediaContext";
 import { GlobalAudioDock } from "@/components/media/GlobalAudioDock";
 import { issueUserStorageSession } from "@/lib/edge-ticket";
-import { buildThemeInitScript, type ThemeMode, type ThemePaletteId, type ThemePreferences } from "@/lib/theme-config";
+import {
+  buildThemeInitScript,
+  getPaletteIconHref,
+  type ThemeMode,
+  type ThemePaletteId,
+} from "@/lib/theme-config";
+import {
+  normalizePlatformThemePreferences,
+  type PlatformThemePreferences,
+  type ThemeDensityMode,
+} from "@/types/theme-preferences";
 import { ThemeProvider, ThemedTopLoader } from "@/components/theme/ThemeProvider";
 import { AppViewportShell, MainShell } from "@/components/theme/MainShell";
 import { GlobalOrgThemeBackdrop } from "@/components/theme/GlobalOrgThemeBackdrop";
@@ -77,26 +87,28 @@ export default async function RootLayout({
   let initialMediaTicket: string | undefined;
   let initialVaultTicket: string | undefined;
   let serverUrl: string | undefined;
-  let initialTheme: Partial<ThemePreferences> | undefined = undefined;
+  let initialTheme: PlatformThemePreferences | undefined = undefined;
   let onboardingUserId: string | undefined;
   let hasConfiguredModules = false;
 
-  let ssrPalette: ThemePaletteId = 'purple-gold';
-  let ssrModeAttr: 'dark' | 'light' | undefined = undefined;
+  let cookieRawTheme: Record<string, unknown> = {};
 
   try {
     const cookieStore = await cookies();
     const ckPal = cookieStore.get('aurtistic_palette')?.value as ThemePaletteId | undefined;
     const ckMode = cookieStore.get('aurtistic_mode')?.value as ThemeMode | undefined;
     const ckOverride = cookieStore.get('aurtistic_override_org')?.value;
-    if (ckPal) ssrPalette = ckPal;
-    if (ckMode === 'dark' || ckMode === 'light') ssrModeAttr = ckMode;
-    if (ckPal || ckMode || ckOverride !== undefined) {
-      initialTheme = {
-        ...(ckPal ? { palette: ckPal } : {}),
-        ...(ckMode ? { mode: ckMode } : {}),
-        ...(ckOverride !== undefined ? { overrideOrgTheme: ckOverride === '1' } : {}),
-      };
+    const ckDensity = cookieStore.get('aurtistic_density')?.value as ThemeDensityMode | undefined;
+    const ckReducedMotion = cookieStore.get('aurtistic_reduced_motion')?.value;
+    cookieRawTheme = {
+      ...(ckPal ? { palette: ckPal } : {}),
+      ...(ckMode ? { appearance: ckMode } : {}),
+      ...(ckOverride !== undefined ? { overrideOrgTheme: ckOverride === '1' } : {}),
+      ...(ckDensity ? { density: ckDensity } : {}),
+      ...(ckReducedMotion !== undefined ? { reducedMotion: ckReducedMotion === '1' } : {}),
+    };
+    if (Object.keys(cookieRawTheme).length > 0) {
+      initialTheme = normalizePlatformThemePreferences(cookieRawTheme);
     }
   } catch {}
 
@@ -116,15 +128,22 @@ export default async function RootLayout({
         .select('features_config')
         .eq('id', user.id)
         .single();
-      if (profile?.features_config?.theme) {
-        const dbTheme = profile.features_config.theme;
-        initialTheme = {
-          ...initialTheme,
+      if (profile?.features_config?.theme || profile?.features_config?.modules) {
+        const dbTheme = profile.features_config.theme || {};
+        const dbModules = profile.features_config.modules || {};
+        initialTheme = normalizePlatformThemePreferences({
+          ...cookieRawTheme,
           ...dbTheme,
+          modules: {
+            ...(dbTheme.modules || {}),
+            ...(typeof dbModules.tasks === 'boolean' ? { tasks: dbModules.tasks } : {}),
+            ...(typeof dbModules.selfCare === 'boolean' ? { selfCare: dbModules.selfCare } : {}),
+            ...(typeof dbModules.finances === 'boolean' ? { finances: dbModules.finances } : {}),
+            ...(typeof dbModules.notebooks === 'boolean' ? { notebooks: dbModules.notebooks } : {}),
+            ...(typeof dbModules.studio === 'boolean' ? { studio: dbModules.studio } : {}),
+          },
           updatedAt: dbTheme.updated_at || dbTheme.updatedAt,
-        };
-        if (dbTheme.palette) ssrPalette = dbTheme.palette;
-        if (dbTheme.mode === 'dark' || dbTheme.mode === 'light') ssrModeAttr = dbTheme.mode;
+        });
       }
       if (
         profile?.features_config?.modules ||
@@ -135,6 +154,14 @@ export default async function RootLayout({
       }
     } catch {}
   }
+
+  const ssrPrefs = initialTheme || normalizePlatformThemePreferences(null);
+  const ssrPalette = ssrPrefs.palette;
+  const ssrModeAttr: 'dark' | 'light' | undefined =
+    ssrPrefs.appearance === 'dark' || ssrPrefs.appearance === 'light'
+      ? ssrPrefs.appearance
+      : undefined;
+  const ssrIconHref = getPaletteIconHref(ssrPalette);
 
   if (user?.id === 'f2f1e6c9-a178-433f-9d87-37d6ce7ec94e') {
     userRole = 'ADM';
@@ -154,15 +181,18 @@ export default async function RootLayout({
     <html
       lang="pt-BR"
       data-theme-palette={ssrPalette}
+      data-override-org={ssrPrefs.overrideOrgTheme ? '1' : '0'}
+      data-theme-density={ssrPrefs.density}
+      data-reduced-motion={ssrPrefs.reducedMotion ? 'true' : 'false'}
       {...(ssrModeAttr ? { 'data-theme-mode': ssrModeAttr } : {})}
       className={`${openSans.variable} ${jetbrainsMono.variable} ${orbitron.variable} ${spaceGrotesk.variable} antialiased h-full overflow-x-hidden`}
       suppressHydrationWarning
     >
       <head>
         <meta name="color-scheme" content="dark light" />
-        <link rel="icon" href="/icons/icon-purple-gold.png" />
-        <link rel="apple-touch-icon" href="/icons/icon-purple-gold.png" />
-        <link rel="manifest" href="/api/manifest?palette=purple-gold&mode=dark" />
+        <link rel="icon" href={ssrIconHref} />
+        <link rel="apple-touch-icon" href={ssrIconHref} />
+        <link rel="manifest" href={`/api/manifest?palette=${ssrPalette}&mode=${ssrModeAttr || 'dark'}`} />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link

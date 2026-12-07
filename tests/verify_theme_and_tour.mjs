@@ -370,9 +370,12 @@ assert(
   'ThemedAurtisticLogo renderiza imagens autênticas com fallback para o logotipo original'
 );
 
+const themeConfigSrc = fs.readFileSync('src/lib/theme-config.ts', 'utf8');
 const themeProviderSrc = fs.readFileSync('src/components/theme/ThemeProvider.tsx', 'utf8');
 assert(
-  themeProviderSrc.includes('/icons/icon-') && themeProviderSrc.includes('link[rel='),
+  themeConfigSrc.includes('/icons/icon-') &&
+    themeProviderSrc.includes('getPaletteIconHref') &&
+    themeProviderSrc.includes('link[rel='),
   'ThemeProvider atualiza dinamicamente o favicon e apple-touch-icon no DOM da aba'
 );
 

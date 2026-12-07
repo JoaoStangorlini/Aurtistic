@@ -58,6 +58,10 @@ export interface VaultContextMenuProps {
   onDownloadZip?: (folderPath: string) => void;
   onDownloadBatchZip?: () => void;
   onRename?: (entry: EdgeVaultEntry) => void;
+  onCutFolder?: (entry: EdgeVaultEntry) => void;
+  hasCutClipboard?: boolean;
+  cutFolderName?: string;
+  onPasteFolderHere?: () => void;
   onDelete?: (entry: EdgeVaultEntry) => void;
   onBatchDelete?: () => void;
   onTogglePin?: (entry: EdgeVaultEntry) => void;
@@ -107,6 +111,10 @@ export function VaultContextMenu({
   onDownloadZip,
   onDownloadBatchZip,
   onRename,
+  onCutFolder,
+  hasCutClipboard,
+  cutFolderName,
+  onPasteFolderHere,
   onDelete,
   onBatchDelete,
   onTogglePin,
@@ -297,6 +305,25 @@ export function VaultContextMenu({
                   drive_file_rename_outline
                 </span>
                 <span>Renomear</span>
+              </button>
+            )}
+
+            {onCutFolder && !entry.isShortcut && (
+              <button
+                type="button"
+                onClick={() => {
+                  onCutFolder(entry);
+                  onClose();
+                }}
+                className="w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl text-fg hover:bg-surface-hover transition-colors text-left"
+              >
+                <span className="flex items-center gap-2.5">
+                  <span className="material-symbols-outlined text-[17px] text-amber-500">
+                    content_cut
+                  </span>
+                  <span>Recortar</span>
+                </span>
+                <span className="text-[10px] font-mono text-fg-muted">Ctrl+X</span>
               </button>
             )}
 
@@ -658,6 +685,25 @@ export function VaultContextMenu({
               </button>
             )}
 
+            {onCutFolder && !entry.isShortcut && (
+              <button
+                type="button"
+                onClick={() => {
+                  onCutFolder(entry);
+                  onClose();
+                }}
+                className="w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl text-fg hover:bg-surface-hover transition-colors text-left"
+              >
+                <span className="flex items-center gap-2.5">
+                  <span className="material-symbols-outlined text-[17px] text-amber-500">
+                    content_cut
+                  </span>
+                  <span>Recortar</span>
+                </span>
+                <span className="text-[10px] font-mono text-fg-muted">Ctrl+X</span>
+              </button>
+            )}
+
             {onToggleFavorite && (
               <button
                 type="button"
@@ -786,6 +832,26 @@ export function VaultContextMenu({
       {/* 4. PLANO DE FUNDO / ESPAÇO LIVRE */}
       {type === 'background' && (
         <div className="py-1 space-y-0.5">
+          {hasCutClipboard && onPasteFolderHere && (
+            <button
+              type="button"
+              onClick={() => {
+                onPasteFolderHere();
+                onClose();
+              }}
+              className="w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl text-fg hover:bg-surface-hover transition-colors text-left bg-[var(--accent-primary)]/10"
+            >
+              <span className="flex items-center gap-2.5 truncate">
+                <span className="material-symbols-outlined text-[17px] text-[var(--accent-primary)]">
+                  content_paste
+                </span>
+                <span className="truncate font-medium">
+                  Colar &quot;{cutFolderName || 'pasta'}&quot; aqui
+                </span>
+              </span>
+              <span className="text-[10px] font-mono text-fg-muted shrink-0">Ctrl+V</span>
+            </button>
+          )}
           {onCreateFolder && (
             <button
               type="button"

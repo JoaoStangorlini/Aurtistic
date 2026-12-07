@@ -8,6 +8,7 @@ import { OrganizationBrandProvider } from '@/components/organizacoes/Organizatio
 import { OrgRestrictedAccessView } from '@/components/organizacoes/OrgRestrictedAccessView';
 import { normalizeOrgBrandSlug } from '@/lib/org-brand-tokens';
 import { isUuid } from '@/lib/validators';
+import { decryptTaskList } from '@/lib/task-crypto';
 import { PRIMARY_ADMIN_UUID } from '@/lib/edge-ticket';
 
 /** Aceita apenas URLs exibíveis com segurança; caminhos crus do Cofre caem no fallback de iniciais. */
@@ -144,12 +145,28 @@ export default async function LabDivPage({ searchParams }: LabDivPageProps) {
   const defaultByUuid = Object.values(defaultOrgsMap).find((d) => d.id === targetOrgParam);
   const organization: Organization = orgData || defaultByUuid || defaultOrgsMap[targetOrgParam] || defaultOrgsMap['labdiv'];
 
-  // 2. Busca subequipes (com fallback estruturado)
-  const { data: subteamsData } = await supabase
-    .from('organization_subteams')
-    .select('*')
-    .eq('organization_id', organization.id)
-    .order('created_at', { ascending: true });
+  // 2. Busca subequipes, membros, perfil, organizações e colunas em paralelo
+  const [
+    { data: subteamsData },
+    { data: membersData },
+    profile,
+    orgsRes,
+    columns,
+  ] = await Promise.all([
+    supabase
+      .from('organization_subteams')
+      .select('*')
+      .eq('organization_id', organization.id)
+      .order('created_at', { ascending: true }),
+    supabase
+      .from('organization_members')
+      .select('*')
+      .eq('organization_id', organization.id)
+      .order('created_at', { ascending: true }),
+    getUserProfile(),
+    getUserOrganizationsAction(),
+    getTaskColumns(),
+  ]);
 
   const subteams: OrganizationSubteam[] =
     subteamsData && subteamsData.length > 0
@@ -188,13 +205,6 @@ export default async function LabDivPage({ searchParams }: LabDivPageProps) {
             created_at: new Date().toISOString(),
           },
         ];
-
-  // 3. Busca membros da organização (com fallback estruturado)
-  const { data: membersData } = await supabase
-    .from('organization_members')
-    .select('*')
-    .eq('organization_id', organization.id)
-    .order('created_at', { ascending: true });
 
   const members: OrganizationMember[] =
     membersData && membersData.length > 0
@@ -294,10 +304,6 @@ export default async function LabDivPage({ searchParams }: LabDivPageProps) {
         ];
 
   // 4. Verifica permissão de acesso (sem bypass cego por @usp.br ou hub_user_id)
-  const [profile, orgsRes] = await Promise.all([
-    getUserProfile(),
-    getUserOrganizationsAction(),
-  ]);
   const userOrganizations = orgsRes.ok && Array.isArray(orgsRes.organizations) ? orgsRes.organizations : [];
   const normalizedCurrentSlug = normalizeOrgBrandSlug(organization.slug);
   const isOrgInHub = userOrganizations.some(
@@ -343,7 +349,6 @@ export default async function LabDivPage({ searchParams }: LabDivPageProps) {
 
   // Studio Pessoal disponível para todos, inclusive usuários com 0 organizações (sem carregar dados de org)
   if (isPersonalStudioRequest && !myMember && !isConfirmedAdmin && !isOrgInHub) {
-    const columns = await getTaskColumns();
     return (
       <LabDivWorkspaceClient
         organization={organization}
@@ -416,16 +421,7 @@ export default async function LabDivPage({ searchParams }: LabDivPageProps) {
     members.unshift(myMember);
   }
 
-  // 5. Busca reuniões da organização
-  const { data: meetingsData } = await supabase
-    .from('organization_meetings')
-    .select('*, organization:organizations(name, slug)')
-    .eq('organization_id', organization.id)
-    .order('scheduled_at', { ascending: false });
-
-  const meetings: OrganizationMeeting[] = meetingsData || [];
-
-  // 6. Busca tarefas vinculadas à Organização (organization_id OU dimensão correspondente)
+  // 5–7. Busca reuniões, tarefas da organização e eventos do usuário em paralelo
   let tasksData: any[] = [];
   let isDbMigrationPending = false;
 
@@ -442,12 +438,29 @@ export default async function LabDivPage({ searchParams }: LabDivPageProps) {
     ? `organization_id.eq.${organization.id},dimensao.eq.LabDiv,dimensao.eq.HUB`
     : `organization_id.eq.${organization.id},dimensao.eq.${dimFilter}`;
 
-  const { data: rawTasks, error: tErr } = await supabase
-    .from('tasks')
-    .select('*')
-    .or(orFilter)
-    .or('is_personal.is.null,is_personal.eq.false')
-    .order('created_at', { ascending: false });
+  const [
+    { data: meetingsData },
+    { data: rawTasks, error: tErr },
+    { data: userEventsData },
+  ] = await Promise.all([
+    supabase
+      .from('organization_meetings')
+      .select('*, organization:organizations(name, slug)')
+      .eq('organization_id', organization.id)
+      .order('scheduled_at', { ascending: false }),
+    supabase
+      .from('tasks')
+      .select('*')
+      .or(orFilter)
+      .or('is_personal.is.null,is_personal.eq.false')
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('events')
+      .select('*')
+      .eq('user_id', user.id),
+  ]);
+
+  const meetings: OrganizationMeeting[] = meetingsData || [];
 
   if (tErr) {
     // Se a coluna organization_id ainda não foi criada no banco (migração 06 pendente)
@@ -478,13 +491,6 @@ export default async function LabDivPage({ searchParams }: LabDivPageProps) {
     tasksData = rawTasks || [];
   }
 
-  // 7. Busca eventos do usuário para alimentar disponibilidade When2Meet
-  const { data: userEventsData } = await supabase
-    .from('events')
-    .select('*')
-    .eq('user_id', user.id);
-
-  const columns = await getTaskColumns();
   const finalUserOrganizations = userOrganizations.length > 0 ? userOrganizations : [organization];
 
   return (
@@ -492,7 +498,7 @@ export default async function LabDivPage({ searchParams }: LabDivPageProps) {
       organization={organization}
       subteams={subteams}
       members={members}
-      initialTasks={tasksData || []}
+      initialTasks={decryptTaskList(tasksData || [])}
       initialMeetings={meetings}
       columns={columns}
       currentUserId={user.id}

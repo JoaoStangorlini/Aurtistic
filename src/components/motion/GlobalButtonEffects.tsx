@@ -19,6 +19,7 @@
 
 import { useEffect, useRef } from 'react';
 import { useReducedMotion } from 'framer-motion';
+import { useTheme } from '@/components/theme/ThemeProvider';
 
 const MAGNETIC_STRENGTH = 0.28;
 const MAGNETIC_RADIUS_PX = 64;
@@ -45,7 +46,9 @@ function isExcluded(el: Element): boolean {
 }
 
 export function GlobalButtonEffects() {
-  const reducedMotion = useReducedMotion();
+  const framerReducedMotion = useReducedMotion();
+  const { reducedMotion: themeReducedMotion } = useTheme();
+  const reducedMotion = Boolean(framerReducedMotion || themeReducedMotion);
   const rafRef = useRef<number | null>(null);
   const activeEl = useRef<HTMLElement | null>(null);
 

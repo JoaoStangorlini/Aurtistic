@@ -482,9 +482,12 @@ export async function renameOrMoveTenantEntryDirect(input: {
   newPath: string;
   ticket: string;
   serverUrl?: string;
+  action?: 'rename' | 'move';
+  conflictStrategy?: 'fail' | 'auto_rename' | 'merge';
 }): Promise<EdgeMutationResponse> {
   const base = resolveClientEdgeServerUrl(input.serverUrl);
-  const res = await fetch(`${base}/api/tenant/rename`, {
+  const endpoint = input.action === 'move' ? 'move' : 'rename';
+  const res = await fetch(`${base}/api/tenant/${endpoint}`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -493,12 +496,21 @@ export async function renameOrMoveTenantEntryDirect(input: {
     body: JSON.stringify({
       oldPath: input.oldPath,
       newPath: input.newPath,
+      ...(input.conflictStrategy ? { conflictStrategy: input.conflictStrategy } : {}),
     }),
   });
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data?.success) {
-    throw new Error(data?.error || `Erro ao renomear/mover (${res.status}).`);
+    const err = new Error(data?.error || `Erro ao renomear/mover (${res.status}).`) as Error & {
+      status?: number;
+      code?: string;
+      existingPath?: string;
+    };
+    err.status = res.status;
+    if (typeof data?.code === 'string') err.code = data.code;
+    if (typeof data?.existingPath === 'string') err.existingPath = data.existingPath;
+    throw err;
   }
   return data as EdgeMutationResponse;
 }

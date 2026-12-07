@@ -1,9 +1,9 @@
 // Este programa é um software livre (Licença AGPLv3)
 import { createClient } from '@/utils/supabase/server';
 import { redirect } from 'next/navigation';
-import { OrganizationBrandProvider } from '@/components/organizacoes/OrganizationBrandProvider';
-import { OrganizationPostStudio } from '@aurtistic/studio-core';
-import { AurtisticStudioAdapterProvider } from '@/lib/studio/aurtistic-studio-adapter';
+import { getUserOrganizationsAction } from '@/app/(dashboard)/organizacoes/actions';
+import { getUserProfile } from '@/app/(dashboard)/actions';
+import { DesignerPageClient } from '@/components/organizacoes/DesignerPageClient';
 import { normalizeOrgBrandSlug, ORG_BRAND_PRESETS } from '@/lib/org-brand-tokens';
 import { isUuid } from '@/lib/validators';
 
@@ -24,51 +24,47 @@ export default async function DesignerPage({
     redirect('/login?next=/designer');
   }
 
+  const [orgsRes, profile] = await Promise.all([
+    getUserOrganizationsAction(),
+    getUserProfile(),
+  ]);
+
+  const organizations =
+    orgsRes.ok && Array.isArray(orgsRes.organizations) ? orgsRes.organizations : [];
+
   const rawOrg = params?.org?.trim();
-  const isPersonal = params?.scope === 'personal' || !rawOrg;
+  const isPersonalParam = params?.scope === 'personal' || !rawOrg;
 
-  if (isPersonal) {
-    return (
-      <OrganizationBrandProvider orgSlug="personal" className="min-h-full flex flex-col p-3 md:p-5">
-        <AurtisticStudioAdapterProvider orgSlug="personal" userId={user.id}>
-          <OrganizationPostStudio scope="personal" userId={user.id} />
-        </AurtisticStudioAdapterProvider>
-      </OrganizationBrandProvider>
-    );
+  let selectedOrg = null;
+  if (!isPersonalParam && rawOrg) {
+    selectedOrg =
+      organizations.find((o) =>
+        isUuid(rawOrg)
+          ? o.id === rawOrg
+          : o.slug === normalizeOrgBrandSlug(rawOrg)
+      ) || null;
   }
 
-  let orgQuery = supabase.from('organizations').select('id, slug, brand_config').is('archived_at', null);
-  if (isUuid(rawOrg)) {
-    orgQuery = orgQuery.eq('id', rawOrg);
-  } else {
-    orgQuery = orgQuery.eq('slug', normalizeOrgBrandSlug(rawOrg));
-  }
-  const { data: orgData } = await orgQuery.maybeSingle();
-
-  const normalizedSlug = normalizeOrgBrandSlug(orgData?.slug || rawOrg);
-  const preset = ORG_BRAND_PRESETS[normalizedSlug] || ORG_BRAND_PRESETS.labdiv;
-  const brandConfig =
-    (orgData?.brand_config as Record<string, unknown> | null) ||
-    (preset as unknown as Record<string, unknown>);
+  const normalizedSlug = selectedOrg
+    ? normalizeOrgBrandSlug(selectedOrg.slug)
+    : 'personal';
+  const preset = selectedOrg
+    ? ORG_BRAND_PRESETS[normalizedSlug] || ORG_BRAND_PRESETS.labdiv
+    : null;
+  const brandConfig = selectedOrg
+    ? ((selectedOrg.brand_config as Record<string, unknown> | null) ||
+        (preset as unknown as Record<string, unknown>))
+    : null;
 
   return (
-    <OrganizationBrandProvider
+    <DesignerPageClient
+      organizations={organizations}
+      selectedOrg={selectedOrg}
       orgSlug={normalizedSlug}
       brandConfig={brandConfig}
-      className="min-h-full flex flex-col p-3 md:p-5"
-    >
-      <AurtisticStudioAdapterProvider
-        orgSlug={normalizedSlug}
-        userId={user.id}
-        brandConfig={brandConfig}
-      >
-        <OrganizationPostStudio
-          organizationId={orgData?.id || undefined}
-          orgSlug={normalizedSlug}
-          scope="org"
-          userId={user.id}
-        />
-      </AurtisticStudioAdapterProvider>
-    </OrganizationBrandProvider>
+      userId={user.id}
+      userName={profile?.full_name || user.user_metadata?.full_name || null}
+      userAvatarUrl={profile?.avatar_url || user.user_metadata?.avatar_url || null}
+    />
   );
 }

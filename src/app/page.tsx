@@ -5,6 +5,7 @@ import { getUserOrganizationsAction } from '@/app/(dashboard)/organizacoes/actio
 import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
 import type { Task, AgendaEvent, UserFileIndexRow } from '@/types';
+import { decryptTaskList } from '@/lib/task-crypto';
 import AurtisticWorkspaceClient from '@/components/dashboard/AurtisticWorkspaceClient';
 
 export const dynamic = 'force-dynamic';
@@ -29,6 +30,24 @@ function isMissingColumnError(error: { code?: string; message?: string } | null 
   return error.code === '42703' || (error.message || '').toLowerCase().includes('does not exist');
 }
 
+function formatPostgrestError(error: unknown): {
+  message: string;
+  code: string | null;
+  details: string | null;
+  hint: string | null;
+} {
+  if (!error || typeof error !== 'object') {
+    return { message: String(error || 'Erro desconhecido'), code: null, details: null, hint: null };
+  }
+  const e = error as Record<string, unknown>;
+  return {
+    message: typeof e.message === 'string' ? e.message : String(e.message || 'Erro PostgREST'),
+    code: typeof e.code === 'string' ? e.code : null,
+    details: typeof e.details === 'string' ? e.details : null,
+    hint: typeof e.hint === 'string' ? e.hint : null,
+  };
+}
+
 export default async function AurtisticPage() {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
@@ -51,10 +70,10 @@ export default async function AurtisticPage() {
       for (let from = 0; from < 20000; from += CHUNK) {
         const { data, error } = await buildQuery(selectCols, from, from + CHUNK - 1);
         if (error) {
-          console.error(`[AurtisticPage] Erro ao carregar tarefas (${label}):`, error);
           if (from === 0 && isMissingColumnError(error)) {
             return { list: [], missingCol: true };
           }
+          console.error(`[AurtisticPage] Erro ao carregar tarefas (${label}):`, formatPostgrestError(error));
           break;
         }
         if (!Array.isArray(data) || data.length === 0) break;
@@ -79,15 +98,18 @@ export default async function AurtisticPage() {
   ): Promise<AgendaEvent[]> {
     const primary = await buildQuery(EVENT_SELECT);
     if (primary.error) {
-      console.error(`[AurtisticPage] Erro ao carregar eventos (${label}):`, primary.error);
       if (isMissingColumnError(primary.error)) {
         const fallback = await buildQuery(CORE_EVENT_SELECT);
         if (fallback.error) {
-          console.error(`[AurtisticPage] Erro no fallback de eventos (${label}):`, fallback.error);
+          console.error(
+            `[AurtisticPage] Erro no fallback de eventos (${label}):`,
+            formatPostgrestError(fallback.error)
+          );
           return [];
         }
         return (fallback.data || []) as AgendaEvent[];
       }
+      console.error(`[AurtisticPage] Erro ao carregar eventos (${label}):`, formatPostgrestError(primary.error));
       return [];
     }
     return (primary.data || []) as AgendaEvent[];
@@ -148,7 +170,7 @@ export default async function AurtisticPage() {
   ]);
 
   if (userFilesRes.error) {
-    console.error('[AurtisticPage] Erro ao carregar user_files_index:', userFilesRes.error);
+    console.error('[AurtisticPage] Erro ao carregar user_files_index:', formatPostgrestError(userFilesRes.error));
   }
 
   const initialOrganizations = orgsRes.ok && Array.isArray(orgsRes.organizations) ? orgsRes.organizations : [];
@@ -189,9 +211,9 @@ export default async function AurtisticPage() {
     <Suspense fallback={<div className="h-full bg-app flex items-center justify-center text-fg">Carregando painel...</div>}>
       <AurtisticWorkspaceClient
         initialProfile={profile}
-        pessoalTasks={pessoalTasks || []}
-        servidorTasks={servidorTasks}
-        labdivTasks={labdivTasks}
+        pessoalTasks={decryptTaskList(pessoalTasks || [])}
+        servidorTasks={decryptTaskList(servidorTasks)}
+        labdivTasks={decryptTaskList(labdivTasks)}
         pessoalEvents={pessoalEvents}
         servidorEvents={servidorEvents}
         labdivEvents={labdivEvents}

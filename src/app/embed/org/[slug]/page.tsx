@@ -3,6 +3,7 @@ import React from 'react';
 import { createClient } from '@/utils/supabase/server';
 import { getTaskColumns } from '@/app/(dashboard)/actions';
 import { normalizeOrgBrandSlug, ORG_BRAND_PRESETS } from '@/lib/org-brand-tokens';
+import { decryptTaskList } from '@/lib/task-crypto';
 import { OrganizationBrandProvider } from '@/components/organizacoes/OrganizationBrandProvider';
 import { EmbedAuthBridge } from '@/components/embed/EmbedAuthBridge';
 import { LabDivWorkspaceClient } from '@/components/organizacoes/LabDivWorkspaceClient';
@@ -81,7 +82,7 @@ export default async function EmbedOrgPage({
     ]);
     subteams = subRes.data || [];
     members = memRes.data || [];
-    initialTasks = taskRes.data || [];
+    initialTasks = decryptTaskList(taskRes.data || []);
     initialMeetings = meetRes.data || [];
     columns = cols || [];
   }

@@ -499,6 +499,8 @@ export function GooglePhotosTimelineView({
                           height: ROW_HEIGHT,
                           width: ROW_HEIGHT * (ratio || 1),
                           flexGrow: ratio || 1,
+                          contentVisibility: 'auto',
+                          containIntrinsicSize: `${ROW_HEIGHT}px`,
                         }}
                         className={`group relative max-w-full rounded-lg overflow-hidden bg-surface border border-white/5 hover:border-[#FFCC00] cursor-pointer ${
                           ratio ? '' : 'animate-pulse'

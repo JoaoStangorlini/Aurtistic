@@ -128,7 +128,8 @@ export async function exportAvScriptPdf(input: ExportAvScriptPdfInput): Promise<
   };
 
   // Larguras proporcionais por tipo de coluna
-  const sceneColWidth = 42;
+  const hasSceneNames = rows.some((r) => Boolean(r.sceneName?.trim()));
+  const sceneColWidth = hasSceneNames ? 88 : 42;
   const remainingWidth = Math.max(200, tableWidth - sceneColWidth);
   const rawWeights = cols.map((c) => (c.type === 'duration' ? 0.7 : c.type === 'notes' ? 1.0 : 1.4));
   const totalWeight = rawWeights.reduce((acc, w) => acc + w, 0) || 1;
@@ -161,11 +162,15 @@ export async function exportAvScriptPdf(input: ExportAvScriptPdfInput): Promise<
   pdf.setFontSize(8.5);
 
   rows.forEach((row, rowIdx) => {
+    const sceneNameTrimmed = row.sceneName?.trim() || '';
+    const sceneNameLines = sceneNameTrimmed
+      ? (pdf.splitTextToSize(sceneNameTrimmed, Math.max(30, sceneColWidth - 12)) as string[])
+      : [];
     const cellLinesPerCol = cols.map((col, idx) => {
       const raw = row.cells[col.id]?.value ?? '';
       return pdf.splitTextToSize(raw || '—', Math.max(30, colWidths[idx] - 12)) as string[];
     });
-    const maxLines = Math.max(1, ...cellLinesPerCol.map((lines) => lines.length));
+    const maxLines = Math.max(1 + sceneNameLines.length, ...cellLinesPerCol.map((lines) => lines.length));
     const rowHeight = Math.max(24, maxLines * 11 + 12);
 
     if (y + rowHeight > pageHeight - 34) {
@@ -183,6 +188,13 @@ export async function exportAvScriptPdf(input: ExportAvScriptPdfInput): Promise<
     pdf.setTextColor(82, 82, 91);
     pdf.setFont('helvetica', 'bold');
     pdf.text(`#${rowIdx + 1}`, marginX + 6, y + 14);
+    if (sceneNameLines.length > 0) {
+      pdf.setFont('helvetica', 'normal');
+      pdf.setTextColor(63, 63, 70);
+      sceneNameLines.forEach((line, lineIdx) => {
+        pdf.text(line, marginX + 6, y + 25 + lineIdx * 11);
+      });
+    }
     pdf.setFont('helvetica', 'normal');
     pdf.setTextColor(24, 24, 27);
 

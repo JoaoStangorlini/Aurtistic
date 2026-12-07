@@ -126,8 +126,8 @@ export function searchPaletteByKeyword(keyword: string): string[] {
     verde: ['#00FF66', '#10B981', '#064E3B', '#34D399'],
     roxo: ['#9D4EDD', '#7C3AED', '#4C1D95', '#C084FC'],
     laranja: ['#F97316', '#EA580C', '#FFEDD5', '#FB923C'],
-    show: ['#FF1E1E', '#0066FF', '#00FF66', '#FFCC00'],
-    labdiv: ['#0F4780', '#1F9FCF', '#F14343', '#FFCC00'],
+    show: ['#E11D48', '#00E676', '#00D4FF', '#002FFE'],
+    labdiv: ['#F14343', '#FFCC00', '#1F9FCF', '#0F4780'],
   };
 
   const tokens = keyword.toLowerCase().split(/[\s,+]+/).filter(Boolean);

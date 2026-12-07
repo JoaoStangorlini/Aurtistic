@@ -159,47 +159,47 @@ export const THEME_PALETTES: Record<ThemePaletteId, PaletteDefinition> = {
     id: 'labdiv',
     name: 'LabDiv (IFUSP)',
     primary: {
-      dark: '#1F9FCF',
-      light: '#0F4780',
-      onDark: '#041222',
+      dark: '#F14343',
+      light: '#C81E1E',
+      onDark: '#140505',
       onLight: '#FFFFFF',
     },
     secondary: {
       dark: '#FFCC00',
-      light: '#F14343',
-      textLight: '#B91C1C',
+      light: '#F5B800',
+      textLight: '#9A6B00',
       onDark: '#121212',
-      onLight: '#FFFFFF',
+      onLight: '#121212',
     },
     preview: {
-      primary: '#1F9FCF',
-      secondary: '#FFCC00',
+      primary: '#F14343',
+      secondary: '#1F9FCF',
     },
   },
   'show-da-fisica': {
     id: 'show-da-fisica',
     name: 'Show de Física',
     primary: {
-      dark: '#00D4FF',
-      light: '#002FFE',
-      onDark: '#040714',
+      dark: '#E11D48',
+      light: '#DC2626',
+      onDark: '#FFFFFF',
       onLight: '#FFFFFF',
     },
     secondary: {
-      dark: '#FFE600',
-      light: '#FFCC00',
-      textLight: '#B45309',
+      dark: '#00E676',
+      light: '#059669',
+      textLight: '#047857',
       onDark: '#040714',
-      onLight: '#040714',
+      onLight: '#FFFFFF',
     },
     preview: {
-      primary: '#00D4FF',
-      secondary: '#FFE600',
+      primary: '#E11D48',
+      secondary: '#00E676',
     },
   },
   hs: {
     id: 'hs',
-    name: 'Hackerspace IFUSP',
+    name: 'HUB Studio (HS)',
     primary: {
       dark: '#00FF66',
       light: '#059669',
@@ -207,15 +207,15 @@ export const THEME_PALETTES: Record<ThemePaletteId, PaletteDefinition> = {
       onLight: '#FFFFFF',
     },
     secondary: {
-      dark: '#FFCC00',
-      light: '#D97706',
-      textLight: '#B45309',
-      onDark: '#121212',
-      onLight: '#121212',
+      dark: '#10B981',
+      light: '#10B981',
+      textLight: '#047857',
+      onDark: '#041A0E',
+      onLight: '#FFFFFF',
     },
     preview: {
       primary: '#00FF66',
-      secondary: '#FFCC00',
+      secondary: '#059669',
     },
   },
 };
@@ -228,12 +228,23 @@ export const PALETTE_LIST = Object.values(THEME_PALETTES).filter(
 
 export const ORG_PALETTE_LIST = ORG_PALETTE_IDS.map((id) => THEME_PALETTES[id]);
 
+const ORG_FAVICON_MAP: Record<string, string> = {
+  labdiv: '/icons/icon-cyan-amber.png',
+  'show-da-fisica': '/icons/icon-blue-red.png',
+  hs: '/icons/icon-emerald-violet.png',
+  hackerspace: '/icons/icon-emerald-violet.png',
+};
+
+export function getPaletteIconHref(palette: ThemePaletteId | string): string {
+  return ORG_FAVICON_MAP[palette] || `/icons/icon-${palette || 'purple-gold'}.png`;
+}
+
 /**
  * Script inline síncrono para execução no <head> antes do primeiro paint.
- * Lê a preferência salva em localStorage ou detecta prefers-color-scheme do SO,
- * aplicando os atributos data-theme-mode e data-theme-palette imediatamente.
+ * Lê a preferência salva em localStorage (PlatformThemePreferences ou legado) ou cookies,
+ * aplicando data-theme-mode, data-theme-palette, data-override-org, data-theme-density e data-reduced-motion.
  * Previne Hydration Mismatch e elimina 100% do FOUC (Flash of Unstyled Content).
  */
 export function buildThemeInitScript(): string {
-  return `(function(){try{var k='${THEME_STORAGE_KEY}';var raw=localStorage.getItem(k);var p=null;if(raw){try{p=JSON.parse(raw)}catch(e){}}var m=(p&&p.mode)?p.mode:'';if(!m){var cm=document.cookie.match(/(?:^|; )aurtistic_mode=([^;]*)/);if(cm){m=decodeURIComponent(cm[1]);}}if(!m){m='system';}var pal=(p&&p.palette)?p.palette:'';if(!pal){var ck=document.cookie.match(/(?:^|; )aurtistic_palette=([^;]*)/);if(ck){pal=decodeURIComponent(ck[1]);}}if(!pal){pal='purple-gold';}var cov=document.cookie.match(/(?:^|; )aurtistic_override_org=([^;]*)/);var ov=(p&&typeof p.overrideOrgTheme==='boolean')?p.overrideOrgTheme:(cov?decodeURIComponent(cov[1])==='1':false);var valid=['purple-gold','blue-red','pink-green','cyan-amber','emerald-violet','labdiv','show-da-fisica','hs'];if(valid.indexOf(pal)===-1)pal='purple-gold';var res=m;if(m==='system'){var mql=window.matchMedia('(prefers-color-scheme: dark)');res=mql.matches?'dark':'light'}else if(m!=='dark'&&m!=='light'){res='dark'}var d=document.documentElement;d.setAttribute('data-theme-mode',res);d.setAttribute('data-theme-palette',pal);d.setAttribute('data-override-org',ov?'1':'0');d.style.colorScheme=res}catch(e){}})();`;
+  return `(function(){try{var k='${THEME_STORAGE_KEY}';var raw=localStorage.getItem(k);var p=null;if(raw){try{p=JSON.parse(raw)}catch(e){}}var gc=function(n){var m=document.cookie.match(new RegExp('(?:^|; )'+n+'=([^;]*)'));return m?decodeURIComponent(m[1]):''};var m=(p&&(p.appearance||p.mode))||(gc('aurtistic_mode'))||'system';var pal=(p&&p.palette)||(gc('aurtistic_palette'))||'purple-gold';var cov=gc('aurtistic_override_org');var ov=(p&&typeof p.overrideOrgTheme==='boolean')?p.overrideOrgTheme:(cov==='1');var den=(p&&p.density)||(gc('aurtistic_density'))||'comfortable';var crm=gc('aurtistic_reduced_motion');var rm=(p&&typeof p.reducedMotion==='boolean')?p.reducedMotion:(crm==='1');var valid=['purple-gold','blue-red','pink-green','cyan-amber','emerald-violet','labdiv','show-da-fisica','hs'];if(valid.indexOf(pal)===-1)pal='purple-gold';if(den!=='compact'&&den!=='comfortable'&&den!=='spacious')den='comfortable';var res=m;if(m==='system'){var mql=window.matchMedia('(prefers-color-scheme: dark)');res=mql.matches?'dark':'light'}else if(m!=='dark'&&m!=='light'){res='dark'}var d=document.documentElement;d.setAttribute('data-theme-mode',res);d.setAttribute('data-theme-palette',pal);d.setAttribute('data-override-org',ov?'1':'0');d.setAttribute('data-theme-density',den);d.setAttribute('data-reduced-motion',rm?'true':'false');d.style.colorScheme=res}catch(e){}})();`;
 }

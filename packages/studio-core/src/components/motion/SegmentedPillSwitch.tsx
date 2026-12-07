@@ -21,18 +21,36 @@ export function SegmentedPillSwitch<T extends string = string>({
   className = '',
   disabled = false,
   ariaLabel,
+  scrollProgress,
 }: SegmentedPillSwitchProps<T>) {
   const reducedMotion = useReducedMotion();
 
-  const heightCls = size === 'sm' ? 'h-7 text-[11px]' : 'h-9 text-xs';
+  const heightCls = size === 'sm' ? 'h-7 text-[11px]' : 'h-8 text-xs';
   const paddingCls = size === 'sm' ? 'px-2.5' : 'px-3.5';
+  const hasScrollSync = typeof scrollProgress === 'number' && !Number.isNaN(scrollProgress);
+  const activeIndex = Math.max(0, options.findIndex((o) => o.value === value));
+  const clampedProgress = hasScrollSync
+    ? Math.max(0, Math.min(options.length - 1, reducedMotion ? activeIndex : scrollProgress))
+    : activeIndex;
 
   return (
     <div
       role="tablist"
       aria-label={ariaLabel}
-      className={`inline-flex items-center rounded-full border border-border-subtle bg-surface-subtle p-0.5 gap-0.5 ${className}`}
+      className={`relative ${
+        hasScrollSync ? 'inline-grid grid-flow-col auto-cols-fr' : 'inline-flex flex-row flex-nowrap items-center gap-1'
+      } rounded-2xl border border-border-subtle bg-surface p-1 shadow-md max-w-full overflow-x-auto no-scrollbar ${className}`}
     >
+      {hasScrollSync && options.length > 0 && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute top-1 bottom-1 left-1 rounded-xl bg-[var(--accent-primary)] z-0 shadow-sm will-change-transform"
+          style={{
+            width: `calc((100% - 8px) / ${options.length})`,
+            transform: `translateX(${clampedProgress * 100}%)`,
+          }}
+        />
+      )}
       {options.map((opt) => {
         const isActive = opt.value === value;
         return (
@@ -45,22 +63,22 @@ export function SegmentedPillSwitch<T extends string = string>({
             disabled={opt.disabled || disabled}
             onClick={() => !opt.disabled && !disabled && onChange(opt.value)}
             className={[
-              'relative flex items-center justify-center gap-1 rounded-full font-semibold transition-colors select-none cursor-pointer',
+              'relative flex items-center justify-center gap-1.5 rounded-xl font-semibold transition-colors select-none cursor-pointer whitespace-nowrap shrink-0',
               heightCls,
               paddingCls,
-              isActive ? 'text-foreground' : 'text-muted hover:text-foreground',
+              isActive ? 'text-[var(--on-accent-primary)] font-black' : 'text-fg-secondary hover:text-fg',
               (opt.disabled || disabled) ? 'opacity-40 cursor-not-allowed' : '',
             ].join(' ')}
           >
-            {isActive && !reducedMotion && (
+            {!hasScrollSync && isActive && !reducedMotion && (
               <m.span
                 layoutId={layoutId}
-                className="absolute inset-0 rounded-full bg-surface z-0 shadow-sm"
+                className="absolute inset-0 rounded-xl bg-[var(--accent-primary)] z-0 shadow-sm"
                 transition={{ type: 'spring', stiffness: 500, damping: 40 }}
               />
             )}
-            {isActive && reducedMotion && (
-              <span className="absolute inset-0 rounded-full bg-surface z-0 shadow-sm" />
+            {!hasScrollSync && isActive && reducedMotion && (
+              <span className="absolute inset-0 rounded-xl bg-[var(--accent-primary)] z-0 shadow-sm" />
             )}
             {opt.icon && (
               <span className="relative z-10 flex-shrink-0">{opt.icon}</span>

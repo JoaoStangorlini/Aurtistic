@@ -101,6 +101,7 @@ export interface EdgeVaultEntry {
   modifiedAt: string;
   hasPin?: boolean;
   isUnlocked?: boolean;
+  isPortignored?: boolean;
   exifData?: ExifMetadata;
   streamUrl?: string;
   downloadUrl?: string;
@@ -119,6 +120,7 @@ export interface EdgeMutationResponse {
   action: 'upsert' | 'delete' | 'rename' | 'move' | 'dedup_skip' | 'protected_original_skip';
   item: EdgeVaultEntry;
   old_relative_path?: string;
+  portignore_updates?: Array<{ relativePath: string; isPortignored: boolean }>;
   total_used_bytes?: number;
   verifiedSizeBytes?: number;
   sha256?: string;

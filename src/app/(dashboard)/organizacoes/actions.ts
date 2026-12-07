@@ -12,6 +12,7 @@ import type {
   ReviewDecision,
 } from '@/types/organizations';
 import { isUuid } from '@/lib/validators';
+import { decryptTaskFields, decryptTaskList, encryptTaskFields } from '@/lib/task-crypto';
 
 const LABDIV_ORG_ID = '1ab41410-0000-4000-8000-000000000001';
 const SHOW_DA_FISICA_ORG_ID = '1ab41410-0000-4000-8000-000000000002';
@@ -530,11 +531,11 @@ export async function getOrganizationDetailsAction(orgId: string) {
           .select('*')
           .or(fallbackOr)
           .order('created_at', { ascending: false });
-        return fallbackTasks || [];
+        return decryptTaskList(fallbackTasks || []);
       }
       return [];
     }
-    return rawTasks || [];
+    return decryptTaskList(rawTasks || []);
   };
 
   try {
@@ -816,7 +817,7 @@ export async function convertMeetingAgendaItemToTaskAction(input: {
 
   const { data: insertedTask, error: taskErr } = await supabase
     .from('tasks')
-    .insert(taskToSave)
+    .insert(encryptTaskFields(taskToSave))
     .select('*')
     .single();
 
@@ -846,7 +847,7 @@ export async function convertMeetingAgendaItemToTaskAction(input: {
   revalidatePath('/labdiv');
   revalidatePath('/studio');
   revalidatePath('/');
-  return { ok: true, taskId, task: insertedTask || taskToSave };
+  return { ok: true, taskId, task: insertedTask ? decryptTaskFields(insertedTask) : taskToSave };
 }
 
 export async function applyPlaybookToTasksAction(input: {
@@ -878,19 +879,21 @@ export async function applyPlaybookToTasksAction(input: {
 
   const { data: parentTask, error: pErr } = await supabase
     .from('tasks')
-    .insert({
-      user_id: user.id,
-      organization_id: input.organizationId,
-      subteam_id: input.subteamId || tmpl.subteam_id || null,
-      assigned_member_ids: input.assignedMemberIds || [],
-      nome: `[Playbook] ${tmpl.title}`,
-      descricao: tmpl.description || null,
-      status: 'não iniciada',
-      prioridade: 'Média',
-      dimensao: orgName,
-      prazo: input.prazo || null,
-      is_personal: false,
-    })
+    .insert(
+      encryptTaskFields({
+        user_id: user.id,
+        organization_id: input.organizationId,
+        subteam_id: input.subteamId || tmpl.subteam_id || null,
+        assigned_member_ids: input.assignedMemberIds || [],
+        nome: `[Playbook] ${tmpl.title}`,
+        descricao: tmpl.description || null,
+        status: 'não iniciada',
+        prioridade: 'Média',
+        dimensao: orgName,
+        prazo: input.prazo || null,
+        is_personal: false,
+      })
+    )
     .select('id')
     .single();
 
@@ -898,19 +901,21 @@ export async function applyPlaybookToTasksAction(input: {
 
   const checklist = Array.isArray(tmpl.checklist_items) ? tmpl.checklist_items : [];
   if (checklist.length > 0) {
-    const subtasks = checklist.map((item: any, idx: number) => ({
-      user_id: user.id,
-      organization_id: input.organizationId,
-      subteam_id: input.subteamId || tmpl.subteam_id || null,
-      assigned_member_ids: input.assignedMemberIds || [],
-      parent_id: parentTask.id,
-      nome: item.text || `Passo ${idx + 1}`,
-      status: 'não iniciada',
-      prioridade: 'Média',
-      dimensao: orgName,
-      is_personal: false,
-      ordem_manual: idx,
-    }));
+    const subtasks = checklist.map((item: any, idx: number) =>
+      encryptTaskFields({
+        user_id: user.id,
+        organization_id: input.organizationId,
+        subteam_id: input.subteamId || tmpl.subteam_id || null,
+        assigned_member_ids: input.assignedMemberIds || [],
+        parent_id: parentTask.id,
+        nome: item.text || `Passo ${idx + 1}`,
+        status: 'não iniciada',
+        prioridade: 'Média',
+        dimensao: orgName,
+        is_personal: false,
+        ordem_manual: idx,
+      })
+    );
 
     await supabase.from('tasks').insert(subtasks);
   }

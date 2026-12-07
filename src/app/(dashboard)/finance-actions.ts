@@ -587,6 +587,72 @@ export async function createFinanceTransactionAction(
   return { ok: true, transaction: data as FinanceTransaction };
 }
 
+export async function createFinanceTransactionsBatchAction(
+  inputs: CreateTransactionInput[]
+): Promise<{
+  ok: boolean;
+  transactions?: FinanceTransaction[];
+  count?: number;
+  error?: string;
+}> {
+  const { supabase, user, error: authErr } = await requireAuthUser();
+  if (!user) return { ok: false, error: authErr ?? 'Não autenticado.' };
+
+  if (!Array.isArray(inputs) || inputs.length === 0) {
+    return { ok: false, error: 'Selecione ao menos um lançamento para salvar.' };
+  }
+
+  const nowIso = new Date().toISOString();
+  const rows: Record<string, unknown>[] = [];
+
+  for (const input of inputs.slice(0, 60)) {
+    const title = (input.title || '').trim();
+    if (!title) return { ok: false, error: 'Todos os lançamentos precisam de descrição.' };
+    if (!Number.isInteger(input.amount_cents) || input.amount_cents <= 0) {
+      return { ok: false, error: `Valor inválido para "${title}".` };
+    }
+    if (!input.account_id) {
+      return { ok: false, error: `Selecione uma conta para "${title}".` };
+    }
+    if (
+      input.kind === 'transfer' &&
+      (!input.destination_account_id || input.destination_account_id === input.account_id)
+    ) {
+      return {
+        ok: false,
+        error: `Transferência "${title}" exige conta de destino diferente da origem.`,
+      };
+    }
+
+    const status = input.status ?? 'settled';
+    rows.push({
+      user_id: user.id,
+      account_id: input.account_id,
+      destination_account_id: input.kind === 'transfer' ? input.destination_account_id : null,
+      category_id: input.category_id ?? null,
+      title,
+      kind: input.kind,
+      amount_cents: input.amount_cents,
+      competence_date: input.competence_date,
+      due_date: input.due_date,
+      status,
+      settled_at: status === 'settled' ? input.settled_at ?? nowIso : null,
+      notes: input.notes ?? null,
+      dimensao: normalizeDimensao(input.dimensao),
+      linked_task_id: input.linked_task_id ?? null,
+    });
+  }
+
+  const { data, error } = await supabase
+    .from('finance_transactions')
+    .insert(rows)
+    .select(TRANSACTION_SELECT);
+
+  if (error) return { ok: false, error: error.message };
+  const created = (data ?? []) as FinanceTransaction[];
+  return { ok: true, transactions: created, count: created.length };
+}
+
 export async function updateFinanceTransactionAction(
   id: string,
   input: UpdateTransactionInput

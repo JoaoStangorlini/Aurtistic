@@ -19,8 +19,10 @@ import {
   getTodayKey,
   getCurrentHHMM,
   loadSelfCareConfigs,
+  hydrateSelfCareConfigs,
   saveSelfCareConfigs,
   loadDailySelfCareLog,
+  hydrateDailySelfCareLog,
   saveDailySelfCareLog,
 } from '@/lib/self-care-config';
 import { EyeRest202020Overlay } from './EyeRest202020Overlay';
@@ -158,6 +160,23 @@ export function SelfCareAlarmProvider({ children }: { children: React.ReactNode 
 
   const [configs, setConfigs] = useState<SelfCareAlarmConfig[]>(() => loadSelfCareConfigs());
   const [dailyLog, setDailyLog] = useState<SelfCareDailyLog>(() => loadDailySelfCareLog());
+  const hasHydratedRef = useRef(false);
+
+  useEffect(() => {
+    if (!isClient) return;
+    let cancelled = false;
+    void Promise.all([hydrateSelfCareConfigs(), hydrateDailySelfCareLog()]).then(
+      ([hydratedConfigs, hydratedLog]) => {
+        if (cancelled) return;
+        setConfigs(hydratedConfigs);
+        setDailyLog(hydratedLog);
+        hasHydratedRef.current = true;
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [isClient]);
   const [activeAlarm, setActiveAlarm] = useState<SelfCareAlarmConfig | null>(null);
   const [isEyeRestOpen, setIsEyeRestOpen] = useState(false);
   const [hyperfocusUntil, setHyperfocusUntil] = useState<number | null>(() => {
@@ -403,7 +422,7 @@ export function SelfCareAlarmProvider({ children }: { children: React.ReactNode 
   // RESET DIÁRIO AUTOMÁTICO À MEIA-NOITE (00:00)
   // =========================================================================
   useEffect(() => {
-    if (!isClient) return;
+    if (!isClient || !hasHydratedRef.current) return;
     const today = getTodayKey();
 
     if (dailyLog.date !== today) {

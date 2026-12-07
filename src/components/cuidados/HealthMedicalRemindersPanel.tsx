@@ -2,6 +2,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { decryptCarePayload, encryptCarePayload } from '@/lib/care-crypto';
 
 export type HealthItemType = 'consulta' | 'exame';
 
@@ -17,6 +18,9 @@ export interface HealthReminderItem {
 }
 
 const STORAGE_KEY = 'aurtistic_health_reminders_v1';
+const PRIVACY_MASK_KEY = 'aurtistic_care_privacy_masked';
+const START_MASKED_KEY = 'aurtistic_care_start_masked';
+const CARE_PRIVACY_EVENT = 'aurtistic:care-privacy-changed';
 
 const QUICK_SUGGESTION_CHIPS = [
   { title: 'Oftalmologista', type: 'consulta' as HealthItemType, icon: 'visibility' },
@@ -31,6 +35,8 @@ export function HealthMedicalRemindersPanel() {
   const [items, setItems] = useState<HealthReminderItem[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
   const [isFormOpen, setIsFormOpen] = useState(false);
+  const [isPrivacyMasked, setIsPrivacyMasked] = useState(false);
+  const [startPrivacyMasked, setStartPrivacyMasked] = useState(false);
 
   // Campos do formulário
   const [itemType, setItemType] = useState<HealthItemType>('consulta');
@@ -39,27 +45,97 @@ export function HealthMedicalRemindersPanel() {
   const [scheduledDate, setScheduledDate] = useState('');
   const [notes, setNotes] = useState('');
 
-  // Carrega do localStorage (LGPD: dados nunca saem do dispositivo)
+  // Carrega do localStorage cifrado com WebCrypto e migra legado em texto plano (LGPD: dados nunca saem do dispositivo)
   useEffect(() => {
+    let cancelled = false;
     try {
-      const stored = localStorage.getItem(STORAGE_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed)) {
-          setItems(parsed);
-        }
+      const startClosed = localStorage.getItem(START_MASKED_KEY) === 'true';
+      setStartPrivacyMasked(startClosed);
+      if (startClosed || localStorage.getItem(PRIVACY_MASK_KEY) === 'true') {
+        setIsPrivacyMasked(true);
       }
     } catch {}
-    setIsLoaded(true);
+
+    const syncPrivacy = () => {
+      try {
+        setStartPrivacyMasked(localStorage.getItem(START_MASKED_KEY) === 'true');
+        setIsPrivacyMasked(localStorage.getItem(PRIVACY_MASK_KEY) === 'true');
+      } catch {}
+    };
+    window.addEventListener(CARE_PRIVACY_EVENT, syncPrivacy);
+
+    const hydrate = async () => {
+      try {
+        const stored = localStorage.getItem(STORAGE_KEY);
+        if (stored) {
+          const { data, migratedFromPlaintext } = await decryptCarePayload<HealthReminderItem[]>(stored);
+          if (!cancelled && Array.isArray(data)) {
+            setItems(data);
+            if (migratedFromPlaintext) {
+              const encrypted = await encryptCarePayload(data);
+              localStorage.setItem(STORAGE_KEY, encrypted);
+            }
+          }
+        }
+      } catch (err) {
+        console.error('[HealthMedicalRemindersPanel] Falha ao decifrar registros locais:', err);
+      } finally {
+        if (!cancelled) setIsLoaded(true);
+      }
+    };
+
+    void hydrate();
+    return () => {
+      cancelled = true;
+      window.removeEventListener(CARE_PRIVACY_EVENT, syncPrivacy);
+    };
   }, []);
 
-  // Salva no localStorage apenas após hidratação inicial
+  const togglePrivacyMask = useCallback(() => {
+    setIsPrivacyMasked((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(PRIVACY_MASK_KEY, String(next));
+        window.dispatchEvent(new Event(CARE_PRIVACY_EVENT));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const toggleStartPrivacyMasked = useCallback(() => {
+    setStartPrivacyMasked((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(START_MASKED_KEY, String(next));
+        if (next) {
+          localStorage.setItem(PRIVACY_MASK_KEY, 'true');
+          setIsPrivacyMasked(true);
+        }
+        window.dispatchEvent(new Event(CARE_PRIVACY_EVENT));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const maskText = useCallback(
+    (text: string | undefined | null) => {
+      if (!text) return '';
+      return isPrivacyMasked ? '••••••••' : text;
+    },
+    [isPrivacyMasked]
+  );
+
+  // Salva no localStorage cifrado com WebCrypto apenas após hidratação inicial
   const saveItems = useCallback((newItems: HealthReminderItem[]) => {
     setItems(newItems);
     if (!isLoaded) return;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(newItems));
-    } catch {}
+    void encryptCarePayload(newItems)
+      .then((encrypted) => {
+        localStorage.setItem(STORAGE_KEY, encrypted);
+      })
+      .catch((err) => {
+        console.error('[HealthMedicalRemindersPanel] Falha ao cifrar registros locais:', err);
+      });
   }, [isLoaded]);
 
   // Calcula dinamicamente a diferença em dias entre hoje e a data agendada
@@ -179,16 +255,50 @@ export function HealthMedicalRemindersPanel() {
             Consultas, Exames & Saúde Preventiva
           </h3>
         </div>
-        <button
-          type="button"
-          onClick={() => setIsFormOpen((prev) => !prev)}
-          className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-teal-500/20 text-teal-700 dark:text-teal-300 hover:bg-teal-500/30 border border-teal-500/40 transition-colors"
-        >
-          <span className="material-symbols-outlined text-[16px]">
-            {isFormOpen ? 'expand_less' : 'add'}
-          </span>
-          <span>{isFormOpen ? 'Fechar' : 'Novo Registro'}</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={toggleStartPrivacyMasked}
+            aria-pressed={startPrivacyMasked}
+            title="Quando ativo, Cuidados inicia sempre fechado/oculto ao abrir a página"
+            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
+              startPrivacyMasked
+                ? 'bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/40'
+                : 'bg-[var(--bg-elevated)] text-[var(--fg-muted)] hover:text-[var(--fg)] border-[var(--border-subtle)]'
+            }`}
+          >
+            <span className="material-symbols-outlined text-[14px]">
+              {startPrivacyMasked ? 'lock' : 'lock_open'}
+            </span>
+            <span className="hidden md:inline">Iniciar fechado</span>
+          </button>
+          <button
+            type="button"
+            onClick={togglePrivacyMask}
+            aria-pressed={isPrivacyMasked}
+            title={isPrivacyMasked ? 'Mostrar detalhes médicos' : 'Ocultar detalhes médicos (Olho de Privacidade)'}
+            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+              isPrivacyMasked
+                ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40'
+                : 'bg-[var(--bg-elevated)] text-[var(--fg-muted)] hover:text-[var(--fg)] border-[var(--border-subtle)]'
+            }`}
+          >
+            <span className="material-symbols-outlined text-[15px]">
+              {isPrivacyMasked ? 'visibility_off' : 'visibility'}
+            </span>
+            <span className="hidden sm:inline">{isPrivacyMasked ? 'Privado' : 'Ocultar'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsFormOpen((prev) => !prev)}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-teal-500/20 text-teal-700 dark:text-teal-300 hover:bg-teal-500/30 border border-teal-500/40 transition-colors cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[16px]">
+              {isFormOpen ? 'expand_less' : 'add'}
+            </span>
+            <span>{isFormOpen ? 'Fechar' : 'Novo Registro'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Sugestões Rápidas (Chips de 1 clique) */}
@@ -340,7 +450,7 @@ export function HealthMedicalRemindersPanel() {
                   className="p-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs space-y-1"
                 >
                   <div className="flex items-start justify-between gap-1">
-                    <span className="font-bold text-[var(--fg)]">{it.title}</span>
+                    <span className="font-bold text-[var(--fg)]">{maskText(it.title)}</span>
                     <button
                       type="button"
                       onClick={() => handleDeleteItem(it.id)}
@@ -351,9 +461,9 @@ export function HealthMedicalRemindersPanel() {
                     </button>
                   </div>
                   {it.professionalOrLab && (
-                    <p className="text-[11px] text-[var(--fg-muted)]">{it.professionalOrLab}</p>
+                    <p className="text-[11px] text-[var(--fg-muted)]">{maskText(it.professionalOrLab)}</p>
                   )}
-                  {it.notes && <p className="text-[10px] text-amber-700/90 dark:text-amber-700 dark:text-amber-300/80 italic">{it.notes}</p>}
+                  {it.notes && <p className="text-[10px] text-amber-700/90 dark:text-amber-700 dark:text-amber-300/80 italic">{maskText(it.notes)}</p>}
                 </div>
               ))
             )}
@@ -384,7 +494,7 @@ export function HealthMedicalRemindersPanel() {
                   className="p-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs space-y-1.5"
                 >
                   <div className="flex items-start justify-between gap-1">
-                    <span className="font-bold text-[var(--fg)]">{it.title}</span>
+                    <span className="font-bold text-[var(--fg)]">{maskText(it.title)}</span>
                     <button
                       type="button"
                       onClick={() => handleDeleteItem(it.id)}
@@ -415,7 +525,7 @@ export function HealthMedicalRemindersPanel() {
                     </span>
                   </div>
                   {it.professionalOrLab && (
-                    <p className="text-[11px] text-[var(--fg-muted)]">{it.professionalOrLab}</p>
+                    <p className="text-[11px] text-[var(--fg-muted)]">{maskText(it.professionalOrLab)}</p>
                   )}
                   {/* Botão de Transição de Status: Mover para Últimas */}
                   <button
@@ -459,7 +569,7 @@ export function HealthMedicalRemindersPanel() {
                   className="p-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs space-y-1"
                 >
                   <div className="flex items-start justify-between gap-1">
-                    <span className="font-bold text-[var(--fg)]">{it.title}</span>
+                    <span className="font-bold text-[var(--fg)]">{maskText(it.title)}</span>
                     <button
                       type="button"
                       onClick={() => handleDeleteItem(it.id)}
@@ -477,7 +587,7 @@ export function HealthMedicalRemindersPanel() {
                     <span className="font-mono text-[var(--fg-muted)]">{it.lastDoneDate}</span>
                   </div>
                   {it.professionalOrLab && (
-                    <p className="text-[11px] text-[var(--fg-muted)]">{it.professionalOrLab}</p>
+                    <p className="text-[11px] text-[var(--fg-muted)]">{maskText(it.professionalOrLab)}</p>
                   )}
                 </div>
               ))

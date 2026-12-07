@@ -2391,6 +2391,16 @@ async function notifyNextVaultIndexSync({
 }) {
   const appUrl = String(process.env.AURTISTIC_APP_URL || '').trim().replace(/\/+$/, '');
   if (!appUrl || !tenant || !relPath) return;
+  const enrichedItem =
+    action !== 'delete' && tenant?.userRoot
+      ? {
+          ...(item && typeof item === 'object' ? item : { relativePath: relPath }),
+          isPortignored:
+            typeof item?.isPortignored === 'boolean'
+              ? item.isPortignored
+              : isTenantEntryPortignored(tenant.userRoot, relPath, Boolean(item?.isDirectory)),
+        }
+      : item;
   const ts = String(Date.now());
   const body = JSON.stringify({
     userId: tenant.userId,
@@ -2399,7 +2409,7 @@ async function notifyNextVaultIndexSync({
     orgSlug: tenant.orgSlug || null,
     action,
     relPath,
-    item,
+    item: enrichedItem,
     sha256,
     totalUsedBytes,
   });
@@ -5340,7 +5350,12 @@ app.get('/api/vault/thumb', requireAdminSession, async (req, res) => {
       return fs.createReadStream(cachedThumbPath).pipe(res);
     }
 
-    return await streamFileWithRange(req, res, fullPath, { cacheControl: 'private, max-age=3600' });
+    if (isPublicOrShare) {
+      res.setHeader('Vary', 'Origin');
+    }
+    return await streamFileWithRange(req, res, fullPath, {
+      cacheControl: isPublicOrShare ? 'private, max-age=300' : 'private, max-age=3600',
+    });
   } catch (err) {
     return res.status(err.statusCode || 500).send(err.message);
   }
@@ -7221,12 +7236,17 @@ function walkCaseInsensitiveSubpath(baseDir, subPath) {
 
 function resolveResilientPhysicalFile(targetBase, remainder, options = {}) {
   const allowAdminPortfolioFallback = Boolean(options?.allowAdminPortfolioFallback);
+  const strictCanonicalOnly = Boolean(options?.strictCanonicalOnly);
   if (!remainder) return targetBase;
   const resolvedBase = path.resolve(targetBase);
   try {
     const direct = resolveSafeChildPath(resolvedBase, remainder);
     if (fs.existsSync(direct)) return direct;
   } catch { }
+
+  if (strictCanonicalOnly) {
+    return null;
+  }
 
   const walked = walkCaseInsensitiveSubpath(resolvedBase, remainder);
   if (walked && fs.existsSync(walked)) return walked;
@@ -7668,9 +7688,22 @@ function assertFolderPinUnlockedIfRequired(req, relPath) {
   }
 }
 
-function assertPublicMediaPathAllowed(req, normalizedRelPath) {
+function isTenantEntryPortignored(userRoot, relPath, isDir = false) {
+  if (!userRoot || !relPath) return false;
+  if (isPathIgnoredByPortignoreChain(userRoot, relPath, isDir)) return true;
+  if (isPortfolioRelatedRelPath(relPath) && typeof PORTFOLIO_DIR === 'string' && PORTFOLIO_DIR && fs.existsSync(PORTFOLIO_DIR)) {
+    const legacySub = normalizeTenantRelPath(relPath).replace(/^(portfolio|portifolio)\/?/i, '');
+    if (legacySub && isPathIgnoredByPortignoreChain(PORTFOLIO_DIR, legacySub, isDir)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function assertPublicMediaPathAllowed(req, normalizedRelPath, options = {}) {
   const cleanRel = normalizeTenantRelPath(normalizedRelPath);
   const cleanNorm = stripAccentsLower(cleanRel);
+  const isDir = Boolean(options?.isDir);
 
   if (req.tenant.purpose === 'share') {
     const hasPrefix = Boolean(req.tenant.allowedPrefix);
@@ -7689,15 +7722,20 @@ function assertPublicMediaPathAllowed(req, normalizedRelPath) {
       err.statusCode = 403;
       throw err;
     }
-    return;
-  }
-
-  if (
+  } else if (
     req.tenant.purpose === 'public_media' ||
     (req.tenant.allowedPathsNormSet && req.tenant.allowedPathsNormSet.size > 0)
   ) {
     if (!req.tenant.allowedPathsNormSet || !req.tenant.allowedPathsNormSet.has(cleanNorm)) {
       const err = new Error('Acesso negado: caminho não autorizado neste ticket.');
+      err.statusCode = 403;
+      throw err;
+    }
+  }
+
+  if (req.tenant.purpose === 'share' || req.tenant.purpose === 'public_media') {
+    if (isTenantEntryPortignored(req.tenant.userRoot, cleanRel, isDir)) {
+      const err = new Error('Acesso negado: arquivo oculto por .portignore.');
       err.statusCode = 403;
       throw err;
     }
@@ -8184,7 +8222,7 @@ app.get('/api/tenant/list', verifyTenantTicket, async (req, res) => {
       assertJailedPrefixAllowed(req.tenant.jailedPrefix, effectiveRel);
     }
     if (req.tenant.purpose === 'share' || req.tenant.allowedPrefix) {
-      assertPublicMediaPathAllowed(req, effectiveRel);
+      assertPublicMediaPathAllowed(req, effectiveRel, { isDir: true });
     }
 
     const lockInfo = isTenantPathPinProtected(req.tenant.userId, effectiveRel);
@@ -8256,6 +8294,13 @@ app.get('/api/tenant/list', verifyTenantTicket, async (req, res) => {
         const entryFullPath = path.join(dirPath, d.name);
         const entryRelPath = effectiveRel ? `${effectiveRel}/${d.name}` : d.name;
 
+        if (
+          (req.tenant.purpose === 'share' || req.tenant.purpose === 'public_media') &&
+          isTenantEntryPortignored(req.tenant.userRoot, entryRelPath, d.isDirectory())
+        ) {
+          continue;
+        }
+
         // Detecção e injeção transparente de atalhos de pastas (.shortcut.json) em ambos os cofres (Org e Pessoal)
         if (d.name.endsWith('.shortcut.json') || d.name.endsWith('.shortcut')) {
           try {
@@ -8316,6 +8361,11 @@ app.get('/api/tenant/list', verifyTenantTicket, async (req, res) => {
             entryRelPath,
             req.tenant.unlockedPinsSet,
             req.tenant.scopeType
+          );
+          descriptor.isPortignored = isTenantEntryPortignored(
+            req.tenant.userRoot,
+            entryRelPath,
+            descriptor.isDirectory
           );
           if (isLegacyBridge) {
             descriptor.isLegacyBridge = true;
@@ -8571,18 +8621,22 @@ async function handleTenantStreamRequest(req, res, forceDownload = false) {
     assertPublicMediaPathAllowed(req, relPath);
     assertFolderPinUnlockedIfRequired(req, relPath);
 
+    const isPublicOrShare = req.tenant.purpose === 'share' || req.tenant.purpose === 'public_media';
     let fullPath = req.tenant.resolveSafePath(relPath, { forWrite: false });
     if (!fs.existsSync(fullPath)) {
       const allowAdminPortfolioFallback =
+        !isPublicOrShare &&
         req.tenant.scopeType !== 'org' &&
         isPortfolioRelatedRelPath(relPath) &&
         (req.tenant.userId === PRIMARY_ADMIN_UUID || req.tenant.role === 'admin');
-      const fallbackFile = resolveResilientPhysicalFile(req.tenant.userRoot, relPath, {
-        allowAdminPortfolioFallback,
-      });
+      const fallbackFile = isPublicOrShare
+        ? null
+        : resolveResilientPhysicalFile(req.tenant.userRoot, relPath, {
+            allowAdminPortfolioFallback,
+          });
       if (fallbackFile && fs.existsSync(fallbackFile)) {
         fullPath = fallbackFile;
-      } else if (process.platform !== 'android' && !fs.existsSync('/storage/31E0-19FD')) {
+      } else if (!isPublicOrShare && process.platform !== 'android' && !fs.existsSync('/storage/31E0-19FD')) {
         // Fallback transparente via proxy para o servidor remoto/FireStick
         const remoteStreamUrl = `${REMOTE_HUB_ORIGIN}/api/tenant/stream?${new URLSearchParams(req.query).toString()}`;
         const proxyReq = https.get(remoteStreamUrl, { headers: { 'User-Agent': 'Mozilla/5.0 firestick-dev-proxy' } }, (proxyRes) => {
@@ -8734,6 +8788,21 @@ function queueTenantImageThumbnail(pinNamespaceId, relPath, sourceFullPath, targ
   ).catch(() => { });
 }
 
+function applyThumbCacheHeaders(req, res, { key, mtimeMs, size, cacheControl, contentType }) {
+  const etag = `"t-${key}-${Math.trunc(mtimeMs || 0)}-${size || 0}"`;
+  res.setHeader('ETag', etag);
+  res.setHeader('Cache-Control', cacheControl);
+  res.setHeader('Content-Type', contentType);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Vary', 'Origin');
+  const ifNoneMatch = String(req.headers['if-none-match'] || '').trim();
+  if (ifNoneMatch && (ifNoneMatch === etag || ifNoneMatch === `W/${etag}`)) {
+    res.status(304).end();
+    return true;
+  }
+  return false;
+}
+
 // 11.5.3. GET /api/tenant/thumb — Miniatura ultra-rápida (reaproveita 100% dos 2.369 .avif + sig_index.json)
 app.get('/api/tenant/thumb', tenantMediaCorsMiddleware, verifyTenantTicket, async (req, res) => {
   applyTenantMediaCorsHeaders(req, res);
@@ -8744,20 +8813,28 @@ app.get('/api/tenant/thumb', tenantMediaCorsMiddleware, verifyTenantTicket, asyn
     assertPublicMediaPathAllowed(req, relPath);
     assertFolderPinUnlockedIfRequired(req, relPath);
 
+    const isPublicOrShare = req.tenant.purpose === 'share' || req.tenant.purpose === 'public_media';
+    const thumbCacheControl = isPublicOrShare
+      ? 'public, max-age=31536000, immutable'
+      : 'private, max-age=31536000, immutable';
     let fullPath = req.tenant.resolveSafePath(relPath, { forWrite: false });
     if (!fs.existsSync(fullPath)) {
       const allowAdminPortfolioFallback =
+        !isPublicOrShare &&
         req.tenant.scopeType !== 'org' &&
         isPortfolioRelatedRelPath(relPath) &&
         (req.tenant.userId === PRIMARY_ADMIN_UUID || req.tenant.role === 'admin');
-      const fallbackFile = resolveResilientPhysicalFile(req.tenant.userRoot, relPath, {
-        allowAdminPortfolioFallback,
-      });
+      const fallbackFile = isPublicOrShare
+        ? null
+        : resolveResilientPhysicalFile(req.tenant.userRoot, relPath, {
+            allowAdminPortfolioFallback,
+          });
       if (fallbackFile && fs.existsSync(fallbackFile)) {
         fullPath = fallbackFile;
       }
     }
     const allowPortfolioPrebuilt =
+      !isPublicOrShare &&
       req.tenant.scopeType !== 'org' &&
       isPortfolioRelatedRelPath(relPath) &&
       (req.tenant.userId === PRIMARY_ADMIN_UUID || req.tenant.role === 'admin');
@@ -8767,17 +8844,23 @@ app.get('/api/tenant/thumb', tenantMediaCorsMiddleware, verifyTenantTicket, asyn
       ? await resolveExistingPrebuiltThumbnail(relPath, fullPath, 'user')
       : null;
     if (prebuilt && fs.existsSync(prebuilt.path)) {
-      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-      res.setHeader('Content-Type', prebuilt.mimeType);
-      res.setHeader('X-Content-Type-Options', 'nosniff');
+      const preStat = fs.statSync(prebuilt.path);
+      if (applyThumbCacheHeaders(req, res, {
+        key: crypto.createHash('md5').update(prebuilt.path).digest('hex').slice(0, 12),
+        mtimeMs: preStat.mtimeMs,
+        size: preStat.size,
+        cacheControl: thumbCacheControl,
+        contentType: prebuilt.mimeType,
+      })) return;
       return fs.createReadStream(prebuilt.path).pipe(res);
     }
 
     // 2. Cache específico do tenant no ext4 interno (NFC POSIX + pinNamespaceId)
     const nfcRel = relPath.normalize('NFC').replace(/\\/g, '/');
+    const thumbScopePrefix = isPublicOrShare ? `${req.tenant.purpose}:${req.tenant.allowedPrefix || ''}:` : '';
     const tenantThumbKey = crypto
       .createHash('md5')
-      .update(`${req.tenant.pinNamespaceId}:${nfcRel}`)
+      .update(`${req.tenant.pinNamespaceId}:${thumbScopePrefix}${nfcRel}`)
       .digest('hex');
     const forceRegen = req.query.force === '1' || req.query.force === 'true';
     const tenantThumbPath = path.join(INTERNAL_THUMBS_DIR, `tthumb_${tenantThumbKey}.webp`);
@@ -8799,19 +8882,30 @@ app.get('/api/tenant/thumb', tenantMediaCorsMiddleware, verifyTenantTicket, asyn
         } catch { }
       }
       if (validCached) {
+        const cachedStat = fs.statSync(tenantThumbPath);
         if (cachedEncHdr) {
           try {
             vaultCrypto.getMasterKey();
           } catch (keyErr) {
             return res.status(503).json({ error: keyErr.message });
           }
-          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-          res.setHeader('Content-Type', 'image/webp');
+          if (applyThumbCacheHeaders(req, res, {
+            key: tenantThumbKey.slice(0, 12),
+            mtimeMs: cachedStat.mtimeMs,
+            size: cachedEncHdr.plaintextSize,
+            cacheControl: thumbCacheControl,
+            contentType: 'image/webp',
+          })) return;
           res.setHeader('Content-Length', String(cachedEncHdr.plaintextSize));
           return vaultCrypto.createDecryptStream(tenantThumbPath, thumbOwnerNs).pipe(res);
         }
-        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-        res.setHeader('Content-Type', 'image/webp');
+        if (applyThumbCacheHeaders(req, res, {
+          key: tenantThumbKey.slice(0, 12),
+          mtimeMs: cachedStat.mtimeMs,
+          size: cachedStat.size,
+          cacheControl: thumbCacheControl,
+          contentType: 'image/webp',
+        })) return;
         return fs.createReadStream(tenantThumbPath).pipe(res);
       }
       try { fs.unlinkSync(tenantThumbPath); } catch { }
@@ -8876,8 +8970,10 @@ app.get('/api/tenant/thumb', tenantMediaCorsMiddleware, verifyTenantTicket, asyn
     if (generated && fs.existsSync(tenantThumbPath)) {
       const genEncHdr = await vaultCrypto.readEncryptedHeader(tenantThumbPath).catch(() => null);
       if (genEncHdr && genEncHdr.plaintextSize > 256) {
-        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        res.setHeader('Cache-Control', thumbCacheControl);
+        res.setHeader('Vary', 'Origin');
         res.setHeader('Content-Type', 'image/webp');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
         res.setHeader('Content-Length', String(genEncHdr.plaintextSize));
         return vaultCrypto.createDecryptStream(tenantThumbPath, thumbOwnerNs).pipe(res);
       }
@@ -8887,14 +8983,21 @@ app.get('/api/tenant/thumb', tenantMediaCorsMiddleware, verifyTenantTicket, asyn
         validGen = st.isFile() && st.size > 256;
       } catch { }
       if (validGen) {
-        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        res.setHeader('Cache-Control', thumbCacheControl);
+        res.setHeader('Vary', 'Origin');
         res.setHeader('Content-Type', 'image/webp');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
         return fs.createReadStream(tenantThumbPath).pipe(res);
       }
       try { fs.unlinkSync(tenantThumbPath); } catch { }
     }
 
-    return await streamFileWithRange(req, res, fullPath, { cacheControl: 'private, max-age=3600' });
+    if (isPublicOrShare) {
+      res.setHeader('Vary', 'Origin');
+    }
+    return await streamFileWithRange(req, res, fullPath, {
+      cacheControl: isPublicOrShare ? 'private, max-age=300' : 'private, max-age=3600',
+    });
   } catch (err) {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
     return res.status(err.statusCode || 500).json({ error: err.message });
@@ -9653,6 +9756,61 @@ app.delete('/api/tenant/shortcut', verifyTenantTicket, async (req, res) => {
   }
 });
 
+async function collectPortignoreStates(userRoot, dirFull, dirRel, maxEntries = 2000) {
+  const results = [];
+  const queue = [{ full: dirFull, rel: dirRel, isDir: true }];
+  while (queue.length > 0 && results.length < maxEntries) {
+    const current = queue.shift();
+    results.push({
+      relativePath: current.rel,
+      isPortignored: isTenantEntryPortignored(userRoot, current.rel, current.isDir),
+    });
+    if (current.isDir) {
+      let entries = [];
+      try {
+        entries = await fs.promises.readdir(current.full, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const ent of entries) {
+        if (ent.name === '.' || ent.name === '..' || ent.name === '.portignore') continue;
+        const childRel = `${current.rel}/${ent.name}`;
+        const childFull = path.join(current.full, ent.name);
+        queue.push({ full: childFull, rel: childRel, isDir: ent.isDirectory() });
+      }
+    }
+  }
+  return results;
+}
+
+function resolveNonConflictingRelPath(tenant, targetRel, isDirectory) {
+  const parts = targetRel.split('/').filter(Boolean);
+  const baseName = parts.pop() || 'item';
+  const parentPrefix = parts.join('/');
+
+  let stem = baseName;
+  let ext = '';
+  if (!isDirectory) {
+    const dotIdx = baseName.lastIndexOf('.');
+    if (dotIdx > 0) {
+      stem = baseName.slice(0, dotIdx);
+      ext = baseName.slice(dotIdx);
+    }
+  }
+
+  for (let i = 2; i <= 99; i += 1) {
+    const candidateName = `${stem} (${i})${ext}`;
+    const candidateRel = parentPrefix ? `${parentPrefix}/${candidateName}` : candidateName;
+    const candidateFull = tenant.resolveSafePath(candidateRel, { forWrite: true });
+    if (!fs.existsSync(candidateFull)) {
+      return { rel: candidateRel, full: candidateFull };
+    }
+  }
+  const fallbackName = `${stem} (${Date.now()})${ext}`;
+  const fallbackRel = parentPrefix ? `${parentPrefix}/${fallbackName}` : fallbackName;
+  return { rel: fallbackRel, full: tenant.resolveSafePath(fallbackRel, { forWrite: true }) };
+}
+
 // 11.5.7. POST /api/tenant/rename e POST /api/tenant/move — Renomear ou Mover Arquivo/Pasta Dentro da Jaula do Usuário (idempotente)
 async function handleTenantRenameOrMoveRequest(req, res, actionName = 'rename') {
   try {
@@ -9663,7 +9821,7 @@ async function handleTenantRenameOrMoveRequest(req, res, actionName = 'rename') 
     const rawOld = req.body?.oldPath ?? req.body?.fromPath ?? req.body?.sourcePath ?? '';
     const rawNew = req.body?.newPath ?? req.body?.toPath ?? req.body?.targetPath ?? '';
     const oldRel = validateMkdirSegments(rawOld);
-    const newRel = validateMkdirSegments(rawNew);
+    let newRel = validateMkdirSegments(rawNew);
     if (!oldRel || !newRel) {
       return res.status(400).json({ error: 'Caminhos oldPath e newPath são obrigatórios.' });
     }
@@ -9681,7 +9839,7 @@ async function handleTenantRenameOrMoveRequest(req, res, actionName = 'rename') 
         return res.status(403).json({ error: 'Operação fora do prefixo permitido.' });
       }
     }
-    if (newRel.startsWith(oldRel + '/')) {
+    if (newRel.toLowerCase().startsWith(oldRel.toLowerCase() + '/')) {
       return res.status(400).json({ error: 'Não é possível mover uma pasta para dentro de si mesma ou de seus subdiretórios.' });
     }
 
@@ -9694,6 +9852,9 @@ async function handleTenantRenameOrMoveRequest(req, res, actionName = 'rename') 
       const item = fs.existsSync(sameFull)
         ? await buildTenantEntryDescriptorAsync(req.tenant.userId, sameFull, newRel, req.tenant.unlockedPinsSet, req.tenant.scopeType)
         : null;
+      if (item) {
+        item.isPortignored = isTenantEntryPortignored(req.tenant.userRoot, newRel, Boolean(item.isDirectory));
+      }
       const totalUsedBytes = await req.tenant.getUsedBytes();
       return res.json({
         success: true,
@@ -9706,7 +9867,7 @@ async function handleTenantRenameOrMoveRequest(req, res, actionName = 'rename') 
     }
 
     const srcFull = req.tenant.resolveSafePath(oldRel, { forWrite: false });
-    const destFull = req.tenant.resolveSafePath(newRel, { forWrite: true });
+    let destFull = req.tenant.resolveSafePath(newRel, { forWrite: true });
     assertNoSymlinkEscape(req.tenant.userRoot, srcFull);
     assertNoSymlinkEscape(req.tenant.userRoot, destFull);
 
@@ -9720,6 +9881,7 @@ async function handleTenantRenameOrMoveRequest(req, res, actionName = 'rename') 
           req.tenant.unlockedPinsSet,
           req.tenant.scopeType
         );
+        item.isPortignored = isTenantEntryPortignored(req.tenant.userRoot, newRel, Boolean(item.isDirectory));
         return res.json({
           success: true,
           idempotent: true,
@@ -9732,8 +9894,28 @@ async function handleTenantRenameOrMoveRequest(req, res, actionName = 'rename') 
       return res.status(404).json({ error: 'Item de origem não encontrado.' });
     }
 
-    await fs.promises.mkdir(path.dirname(destFull), { recursive: true });
     const st = await fs.promises.stat(srcFull);
+    const isCaseOnlyRename =
+      path.resolve(srcFull).toLowerCase() === path.resolve(destFull).toLowerCase() &&
+      path.resolve(srcFull) !== path.resolve(destFull);
+
+    if (fs.existsSync(destFull) && !isCaseOnlyRename) {
+      const conflictStrategy = String(req.body?.conflictStrategy || '').trim();
+      if (conflictStrategy === 'auto_rename') {
+        const resolved = resolveNonConflictingRelPath(req.tenant, newRel, st.isDirectory());
+        newRel = resolved.rel;
+        destFull = resolved.full;
+        assertNoSymlinkEscape(req.tenant.userRoot, destFull);
+      } else if (conflictStrategy !== 'merge') {
+        return res.status(409).json({
+          error: 'Já existe uma pasta ou arquivo com esse nome no destino.',
+          code: 'NAME_CONFLICT',
+          existingPath: newRel,
+        });
+      }
+    }
+
+    await fs.promises.mkdir(path.dirname(destFull), { recursive: true });
     if (st.isDirectory()) {
       await renameDirectorySafeFAT32(srcFull, destFull);
     } else {
@@ -9748,6 +9930,11 @@ async function handleTenantRenameOrMoveRequest(req, res, actionName = 'rename') 
       req.tenant.unlockedPinsSet,
       req.tenant.scopeType
     );
+    item.isPortignored = isTenantEntryPortignored(req.tenant.userRoot, newRel, st.isDirectory());
+
+    const portignoreUpdates = st.isDirectory()
+      ? await collectPortignoreStates(req.tenant.userRoot, destFull, newRel)
+      : undefined;
 
     if (isPortfolioRelatedRelPath(oldRel) || isPortfolioRelatedRelPath(newRel)) {
       void syncPortfolioFromDiskAsync({ force: true }).catch(() => { });
@@ -9758,6 +9945,7 @@ async function handleTenantRenameOrMoveRequest(req, res, actionName = 'rename') 
       action: actionName,
       old_relative_path: oldRel,
       item,
+      ...(portignoreUpdates ? { portignore_updates: portignoreUpdates } : {}),
       total_used_bytes: totalUsedBytes,
     });
   } catch (err) {
@@ -10632,7 +10820,7 @@ app.get('/api/tenant/zip', verifyTenantTicket, async (req, res) => {
     const folderRel = normalizeTenantRelPath(req.query.folder || '');
     const effectiveRel = folderRel || (req.tenant.allowedPrefix ? normalizeTenantRelPath(req.tenant.allowedPrefix) : '');
     if (req.tenant.purpose === 'share' || req.tenant.allowedPrefix) {
-      assertPublicMediaPathAllowed(req, effectiveRel);
+      assertPublicMediaPathAllowed(req, effectiveRel, { isDir: true });
     }
     assertFolderPinUnlockedIfRequired(req, effectiveRel);
 
@@ -10655,8 +10843,14 @@ app.get('/api/tenant/zip', verifyTenantTicket, async (req, res) => {
       } catch { }
     }
 
-    const isPathAllowedFn = (subRel) => {
+    const isPathAllowedFn = (subRel, isDir = false) => {
       const fullRel = effectiveRel ? `${effectiveRel}/${subRel}` : subRel;
+      if (
+        (req.tenant.purpose === 'share' || req.tenant.purpose === 'public_media' || req.tenant.allowedPrefix) &&
+        isTenantEntryPortignored(req.tenant.userRoot, fullRel, isDir)
+      ) {
+        return false;
+      }
       const lockInfo = isTenantPathPinProtected(req.tenant.userId, fullRel);
       if (lockInfo && !req.tenant.unlockedPinsSet?.has(lockInfo.lockedScope)) {
         return false;

@@ -34,6 +34,11 @@ import {
 } from '@/lib/edge-ticket';
 import { hashShareOrFolderPin } from '@/lib/pin-scrypt';
 import {
+  computeCascadedFolderPath,
+  computeShareLinkFolderUpdates,
+  normalizeVaultRelPath,
+} from '@/lib/vault/folder-move-utils';
+import {
   isUuid,
   sanitizeRelativeTenantPath,
   validateNumericPin,
@@ -374,6 +379,7 @@ export async function reconcileFolderIndexAction(input: {
           size_bytes: Math.max(0, Math.floor(entry.sizeBytes || 0)),
           is_directory: Boolean(entry.isDirectory),
           has_pin: Boolean(entry.hasPin),
+          is_portignored: Boolean(entry.isPortignored),
         };
       })
       .filter((r): r is NonNullable<typeof r> => r !== null);
@@ -713,6 +719,9 @@ export async function cascadeFolderUpdateAction(input: {
   oldPath: string;
   newPath?: string;
   isDelete?: boolean;
+  organizationId?: string;
+  folderIsPortignored?: boolean;
+  portignoreUpdates?: Array<{ relativePath: string; isPortignored: boolean }>;
 }) {
   const supabase = await createClient();
   const {
@@ -720,11 +729,18 @@ export async function cascadeFolderUpdateAction(input: {
   } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: 'Não autenticado.' };
 
-  const oldP = input.oldPath.trim();
+  const oldP = normalizeVaultRelPath(input.oldPath);
   if (!oldP) return { ok: false, error: 'Caminho inválido.' };
 
   const isDelete = Boolean(input.isDelete || !input.newPath);
-  const newP = input.newPath ? input.newPath.trim() : '';
+  const newP = input.newPath ? normalizeVaultRelPath(input.newPath) : '';
+
+  if (!isDelete && newP.toLowerCase().startsWith(`${oldP.toLowerCase()}/`)) {
+    return {
+      ok: false,
+      error: 'Não é possível mover uma pasta para dentro de si mesma ou de uma subpasta descendente.',
+    };
+  }
 
   try {
     // 1. Atualiza user_storage_profiles.pinned_folders
@@ -741,11 +757,9 @@ export async function cascadeFolderUpdateAction(input: {
           (p: string) => p !== oldP && !p.startsWith(`${oldP}/`)
         );
       } else {
-        updatedPins = profile.pinned_folders.map((p: string) => {
-          if (p === oldP) return newP;
-          if (p.startsWith(`${oldP}/`)) return `${newP}/${p.slice(oldP.length + 1)}`;
-          return p;
-        });
+        updatedPins = profile.pinned_folders.map(
+          (p: string) => computeCascadedFolderPath(p, oldP, newP) ?? p
+        );
       }
 
       await supabase
@@ -756,30 +770,83 @@ export async function cascadeFolderUpdateAction(input: {
 
     // 2. Atualiza share_links (usando nome real da coluna folder_path)
     if (isDelete) {
-      await supabase
+      const { data: existingLinks } = await supabase
         .from('share_links')
-        .delete()
-        .eq('user_id', user.id)
-        .or(`folder_path.eq.${oldP},folder_path.ilike.${oldP}/%`);
+        .select('id, folder_path')
+        .eq('user_id', user.id);
+
+      const idsToDelete = (existingLinks || [])
+        .filter((link) => {
+          const norm = normalizeVaultRelPath(link.folder_path);
+          return norm === oldP || norm.startsWith(`${oldP}/`);
+        })
+        .map((link) => link.id);
+
+      if (idsToDelete.length > 0) {
+        await supabase.from('share_links').delete().in('id', idsToDelete);
+      }
     } else {
       const { data: links } = await supabase
         .from('share_links')
         .select('id, folder_path')
-        .eq('user_id', user.id)
-        .or(`folder_path.eq.${oldP},folder_path.ilike.${oldP}/%`);
+        .eq('user_id', user.id);
 
-      if (Array.isArray(links)) {
-        for (const link of links) {
-          let updatedPath = link.folder_path;
-          if (link.folder_path === oldP) updatedPath = newP;
-          else if (link.folder_path.startsWith(`${oldP}/`)) {
-            updatedPath = `${newP}/${link.folder_path.slice(oldP.length + 1)}`;
-          }
+      if (Array.isArray(links) && links.length > 0) {
+        const updates = computeShareLinkFolderUpdates(links, oldP, newP);
+        for (const upd of updates) {
           await supabase
             .from('share_links')
-            .update({ folder_path: updatedPath })
-            .eq('id', link.id);
+            .update({ folder_path: upd.folder_path })
+            .eq('id', upd.id);
         }
+      }
+    }
+
+    // 3. Recalcula is_portignored em user_files_index se a pasta entrou/saiu de árvore com .portignore
+    if (!isDelete && newP) {
+      const orgId = input.organizationId || null;
+      const updatePortignoreBatch = async (paths: string[], ignored: boolean) => {
+        const CHUNK = 200;
+        for (let i = 0; i < paths.length; i += CHUNK) {
+          const slice = paths.slice(i, i + CHUNK);
+          const base = supabase
+            .from('user_files_index')
+            .update({ is_portignored: ignored })
+            .in('relative_path', slice);
+          await (orgId
+            ? base.eq('organization_id', orgId)
+            : base.eq('user_id', user.id).is('organization_id', null));
+        }
+      };
+
+      if (Array.isArray(input.portignoreUpdates) && input.portignoreUpdates.length > 0) {
+        const ignoredPaths = input.portignoreUpdates
+          .filter((u) => u.isPortignored)
+          .map((u) => normalizeVaultRelPath(u.relativePath))
+          .filter(Boolean);
+        const visiblePaths = input.portignoreUpdates
+          .filter((u) => !u.isPortignored)
+          .map((u) => normalizeVaultRelPath(u.relativePath))
+          .filter(Boolean);
+
+        await updatePortignoreBatch(ignoredPaths, true);
+        await updatePortignoreBatch(visiblePaths, false);
+      } else if (typeof input.folderIsPortignored === 'boolean') {
+        const exactQ = supabase
+          .from('user_files_index')
+          .update({ is_portignored: input.folderIsPortignored })
+          .eq('relative_path', newP);
+        await (orgId
+          ? exactQ.eq('organization_id', orgId)
+          : exactQ.eq('user_id', user.id).is('organization_id', null));
+
+        const childrenQ = supabase
+          .from('user_files_index')
+          .update({ is_portignored: input.folderIsPortignored })
+          .like('relative_path', `${newP}/%`);
+        await (orgId
+          ? childrenQ.eq('organization_id', orgId)
+          : childrenQ.eq('user_id', user.id).is('organization_id', null));
       }
     }
 

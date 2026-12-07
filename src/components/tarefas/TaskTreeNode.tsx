@@ -42,6 +42,7 @@ export interface TaskTreeNodeProps {
   ) => void | Promise<void>;
   /** Renderizador opcional de metadados extras (badges, prazo, etc.) */
   renderMeta?: (node: TaskTreeNodeData) => React.ReactNode;
+  isPrivacyMasked?: boolean;
 }
 
 const DEPTH_BAR_CLASSES: Record<number, string> = {
@@ -85,6 +86,7 @@ export const TaskTreeNode = React.memo(function TaskTreeNode({
   onCreateChild,
   onCreateSibling,
   renderMeta,
+  isPrivacyMasked = false,
 }: TaskTreeNodeProps) {
   const { task, depth, children, parentId } = node;
   const clampedDepth = Math.min(Math.max(depth, 1), MAX_TASK_TREE_DEPTH);
@@ -251,7 +253,10 @@ export const TaskTreeNode = React.memo(function TaskTreeNode({
     ((onCreateSibling && parentId !== null) || (onCreateChild && canAddChild));
 
   return (
-    <div className="min-w-0 w-full">
+    <div
+      className="min-w-0 w-full"
+      style={depth === 0 ? { contentVisibility: 'auto', containIntrinsicSize: 'auto 68px' } : undefined}
+    >
       <div
         draggable
         onDragStart={handleDragStart}
@@ -322,7 +327,7 @@ export const TaskTreeNode = React.memo(function TaskTreeNode({
                       : 'text-fg'
                   }`}
                 >
-                  {task.nome}
+                  {isPrivacyMasked ? '••••••••••••' : task.nome}
                 </span>
                 <span
                   className={`inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-bold shrink-0 ${depthBadgeClass}`}
@@ -441,6 +446,7 @@ export const TaskTreeNode = React.memo(function TaskTreeNode({
               onCreateChild={onCreateChild}
               onCreateSibling={onCreateSibling}
               renderMeta={renderMeta}
+              isPrivacyMasked={isPrivacyMasked}
             />
           ))}
         </div>

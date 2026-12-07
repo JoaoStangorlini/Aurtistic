@@ -1,13 +1,59 @@
 // Este programa é um software livre (Licença AGPLv3)
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { Task, TaskColumn, AgendaEvent, UserFileIndexRow } from '@/types';
 import { TasksView } from './TasksView';
 import { AurtisticQuickLinks } from './AurtisticQuickLinks';
-import { SelfCareHub } from '@/components/cuidados/SelfCareHub';
-import { NotebooksWorkspace, type NotebooksWorkspaceOrgItem } from '@/components/notebooks/NotebooksWorkspace';
+import { ModuleErrorBoundary } from '@/components/shared/ModuleErrorBoundary';
+import type { NotebooksWorkspaceOrgItem } from '@/components/notebooks/NotebooksWorkspace';
 import { SegmentedPillSwitch } from '@aurtistic/studio-core/components/motion/SegmentedPillSwitch';
+import { useTheme } from '@/components/theme/ThemeProvider';
+
+const SelfCareHub = dynamic(
+  () => import('@/components/cuidados/SelfCareHub').then((m) => m.SelfCareHub),
+  { ssr: false }
+);
+
+const FinancasSkeleton = () => (
+  <div className="space-y-4 animate-pulse">
+    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className="h-24 rounded-2xl bg-surface border border-border-subtle" />
+      <div className="h-24 rounded-2xl bg-surface border border-border-subtle" />
+      <div className="h-24 rounded-2xl bg-surface border border-border-subtle" />
+    </div>
+    <div className="h-64 rounded-2xl bg-surface border border-border-subtle" />
+  </div>
+);
+
+const AnotacoesSkeleton = () => (
+  <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 animate-pulse">
+    <div className="h-64 lg:h-[560px] lg:col-span-3 rounded-2xl bg-surface border border-border-subtle" />
+    <div className="h-64 lg:h-[560px] lg:col-span-4 rounded-2xl bg-surface border border-border-subtle" />
+    <div className="h-64 lg:h-[560px] lg:col-span-5 rounded-2xl bg-surface border border-border-subtle" />
+  </div>
+);
+
+const HomeSkeleton = () => (
+  <div className="space-y-4 animate-pulse">
+    <div className="h-16 rounded-2xl bg-surface border border-border-subtle" />
+    <div className="h-64 rounded-2xl bg-surface border border-border-subtle" />
+  </div>
+);
+
+const FinanceSummaryCard = dynamic(() => import('@/components/finance/FinanceSummaryCard'), {
+  ssr: false,
+  loading: () => <FinancasSkeleton />,
+});
+
+const NotebooksWorkspace = dynamic(
+  () => import('@/components/notebooks/NotebooksWorkspace').then((m) => m.NotebooksWorkspace),
+  {
+    ssr: false,
+    loading: () => <AnotacoesSkeleton />,
+  }
+);
 import { getUserOrganizationsAction } from '@/app/(dashboard)/organizacoes/actions';
 import { saveUserProfileData } from '@/app/(dashboard)/actions';
 import { saveProfileToCache, getProfileFromCache } from '@/lib/offlineSync';
@@ -39,9 +85,78 @@ export default function AurtisticWorkspaceClient({
   initialUserFiles = [],
   initialOrganizations = [],
 }: AurtisticWorkspaceClientProps) {
+  const { modules: themeModules } = useTheme();
   const [profile, setProfile] = useState(initialProfile);
   const advancedSettings = profile?.features_config?.advanced_settings || {};
-  const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<'tarefas' | 'cuidados' | 'anotacoes'>('tarefas');
+  const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<'financas' | 'home' | 'anotacoes'>('home');
+  const [scrollProgress, setScrollProgress] = useState<number>(() => (themeModules.finances ? 1 : 0));
+  const [mountedTabs, setMountedTabs] = useState<Set<'financas' | 'home' | 'anotacoes'>>(
+    () => new Set(['home'])
+  );
+  const tabsScrollRef = useRef<HTMLDivElement>(null);
+  const scrollRafRef = useRef<number | null>(null);
+  const tabOrder: Array<'financas' | 'home' | 'anotacoes'> = [
+    ...(themeModules.finances ? (['financas'] as const) : []),
+    'home',
+    ...(themeModules.notebooks ? (['anotacoes'] as const) : []),
+  ];
+
+  useEffect(() => {
+    if (activeWorkspaceTab === 'financas' && !themeModules.finances) {
+      setActiveWorkspaceTab('home');
+    } else if (activeWorkspaceTab === 'anotacoes' && !themeModules.notebooks) {
+      setActiveWorkspaceTab('home');
+    }
+  }, [activeWorkspaceTab, themeModules.finances, themeModules.notebooks]);
+
+  const ensureTabMounted = useCallback((tab: 'financas' | 'home' | 'anotacoes') => {
+    setMountedTabs((prev) => {
+      if (prev.has(tab)) return prev;
+      const next = new Set(prev);
+      next.add(tab);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    const el = tabsScrollRef.current;
+    if (!el) return;
+    const width = el.clientWidth;
+    const homeIdx = tabOrder.indexOf('home');
+    if (width > 0 && homeIdx >= 0) {
+      el.scrollTo({ left: homeIdx * width, behavior: 'auto' });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleSelectWorkspaceTab = useCallback(
+    (tab: 'financas' | 'home' | 'anotacoes') => {
+      ensureTabMounted(tab);
+      setActiveWorkspaceTab(tab);
+      const idx = tabOrder.indexOf(tab);
+      const el = tabsScrollRef.current;
+      if (el && el.clientWidth > 0 && idx >= 0) {
+        el.scrollTo({ left: idx * el.clientWidth, behavior: 'smooth' });
+      }
+    },
+    [ensureTabMounted]
+  );
+
+  const handleWorkspaceTabsScroll = useCallback(() => {
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = window.requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      const el = tabsScrollRef.current;
+      if (!el || el.clientWidth <= 0) return;
+      const raw = el.scrollLeft / el.clientWidth;
+      const clamped = Math.max(0, Math.min(tabOrder.length - 1, raw));
+      setScrollProgress(clamped);
+      const nearestIdx = Math.round(clamped);
+      const nearestTab = tabOrder[nearestIdx] || 'home';
+      ensureTabMounted(nearestTab);
+      setActiveWorkspaceTab((prev) => (prev === nearestTab ? prev : nearestTab));
+    });
+  }, [ensureTabMounted]);
   const [displayMode, setDisplayMode] = useState<'tarefas' | 'eventos' | 'ambos'>(advancedSettings.default_display_mode || 'tarefas');
   const [showConfig, setShowConfig] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -224,39 +339,49 @@ export default function AurtisticWorkspaceClient({
       )}
 
       {/* Workspace Header Compacto (Frente 2.7.1) */}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-2">
+      <div className="mb-4 flex flex-wrap lg:grid lg:grid-cols-3 items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-2 lg:justify-self-start">
           <h1 className="text-xl md:text-2xl font-black text-fg font-['Bukra'] tracking-tight">
             Aurtistic <span className="text-[var(--accent-secondary)] text-xs md:text-sm font-bold font-sans align-middle ml-1.5 opacity-90">creative manager</span>
           </h1>
         </div>
 
-        <SegmentedPillSwitch
-          layoutId="aurtistic-workspace-pill"
-          ariaLabel="Alternar área do workspace"
-          value={activeWorkspaceTab}
-          onChange={setActiveWorkspaceTab}
-          options={[
-            {
-              value: 'tarefas',
-              label: 'Tarefas',
-              icon: <span className="material-symbols-outlined text-[16px]">task_alt</span>,
-            },
-            {
-              value: 'cuidados',
-              label: 'Cuidados',
-              icon: <span className="material-symbols-outlined text-[16px]">self_improvement</span>,
-            },
-            {
-              value: 'anotacoes',
-              label: 'Anotações',
-              icon: <span className="material-symbols-outlined text-[16px]">menu_book</span>,
-            },
-          ]}
-        />
+        <div className="w-full lg:w-auto flex justify-center lg:justify-self-center order-3 lg:order-none">
+          <SegmentedPillSwitch
+            layoutId="aurtistic-workspace-pill"
+            ariaLabel="Alternar área do workspace"
+            value={activeWorkspaceTab}
+            onChange={handleSelectWorkspaceTab}
+            options={[
+              ...(themeModules.finances
+                ? [
+                    {
+                      value: 'financas' as const,
+                      label: 'Finanças',
+                      icon: <span className="material-symbols-outlined text-[16px]">account_balance_wallet</span>,
+                    },
+                  ]
+                : []),
+              {
+                value: 'home' as const,
+                label: 'Home',
+                icon: <span className="material-symbols-outlined text-[16px]">home</span>,
+              },
+              ...(themeModules.notebooks
+                ? [
+                    {
+                      value: 'anotacoes' as const,
+                      label: 'Anotações',
+                      icon: <span className="material-symbols-outlined text-[16px]">menu_book</span>,
+                    },
+                  ]
+                : []),
+            ]}
+          />
+        </div>
 
         {/* Action buttons compactos (M3 State Layers + 8px grid) */}
-        <div className="flex items-center gap-2" data-tour="workspace-actions">
+        <div className="flex items-center gap-2 justify-self-start md:justify-self-end" data-tour="workspace-actions">
           <button 
             onClick={handleShareSpace}
             className="flex items-center gap-2 px-4 py-2 bg-surface border border-border-subtle hover:border-[var(--accent-primary)] hover:bg-surface-hover text-fg rounded-xl text-xs font-bold transition-all duration-200 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 cursor-pointer"
@@ -390,53 +515,97 @@ export default function AurtisticWorkspaceClient({
         </div>
       )}
 
-      {/* Main Workspace Views */}
-      {activeWorkspaceTab === 'cuidados' ? (
-        <div className="space-y-4">
-          <SelfCareHub defaultExpanded={true} />
-        </div>
-      ) : activeWorkspaceTab === 'anotacoes' ? (
-        <NotebooksWorkspace
-          allowScopeSwitch={true}
-          organizations={notebookOrgs}
-          dimensions={dimensaoOptions}
-          currentUserId={userId}
-        />
-      ) : activeFeatures.includes('tasks') ? (
-        <div className="space-y-4">
-          {/* Links Rápidos */}
-          {advancedSettings.show_quick_links !== false && (
-            <AurtisticQuickLinks initialLinks={profile?.quick_links || []} userId={userId} />
-          )}
+      {/* Main Workspace Views — carrossel horizontal sincronizado com o switch */}
+      <div
+        ref={tabsScrollRef}
+        onScroll={handleWorkspaceTabsScroll}
+        className="flex w-full overflow-x-auto snap-x snap-mandatory no-scrollbar"
+      >
+        {/* Painel 0: Finanças */}
+        {themeModules.finances && (
+          <div className="w-full shrink-0 snap-start pr-0.5">
+            {mountedTabs.has('financas') ? (
+              <ModuleErrorBoundary moduleName="Finanças">
+                <div className="space-y-4">
+                  <FinanceSummaryCard />
+                </div>
+              </ModuleErrorBoundary>
+            ) : (
+              <FinancasSkeleton />
+            )}
+          </div>
+        )}
 
-          <TasksView 
-            initialTasks={getCurrentTasks()} 
-            initialEvents={getCurrentEvents()}
-            displayMode={displayMode}
-            onDisplayModeChange={setDisplayMode}
-            initialColumns={columns} 
-            isPersonalScope={false} 
-            userId={userId}
-            initialQuickFilters={profile?.quick_filters || ['responsavel', 'dimensao']} 
-            initialQuickSorts={profile?.quick_sorts || ['status', 'prazo', 'prioridade', 'manual']}
-            advancedSettings={profile?.features_config?.advanced_settings || {}}
-            initialUserFiles={initialUserFiles}
-            initialOrganizations={initialOrganizations}
-          />
+        {/* Painel 1: Home */}
+        <div className="w-full shrink-0 snap-start px-0.5">
+          {mountedTabs.has('home') ? (
+            <div className="space-y-4">
+              {/* Cuidados no topo da Home (colapsável por padrão via toggle ^) */}
+              {themeModules.selfCare && (
+                <ModuleErrorBoundary moduleName="Cuidados">
+                  <SelfCareHub defaultExpanded={false} />
+                </ModuleErrorBoundary>
+              )}
+
+              {/* Links Rápidos */}
+              {advancedSettings.show_quick_links !== false && (
+                <AurtisticQuickLinks initialLinks={profile?.quick_links || []} userId={userId} />
+              )}
+
+              {activeFeatures.includes('tasks') && themeModules.tasks ? (
+                <ModuleErrorBoundary moduleName="Tarefas">
+                  <TasksView 
+                    initialTasks={getCurrentTasks()} 
+                    initialEvents={getCurrentEvents()}
+                    displayMode={displayMode}
+                    onDisplayModeChange={setDisplayMode}
+                    initialColumns={columns} 
+                    isPersonalScope={false} 
+                    userId={userId}
+                    initialQuickFilters={profile?.quick_filters || ['responsavel', 'dimensao']} 
+                    initialQuickSorts={profile?.quick_sorts || ['status', 'prazo', 'prioridade', 'manual']}
+                    advancedSettings={profile?.features_config?.advanced_settings || {}}
+                    initialUserFiles={initialUserFiles}
+                    initialOrganizations={initialOrganizations}
+                  />
+                </ModuleErrorBoundary>
+              ) : (
+                <div className="flex-1 bg-surface/50 border border-border-subtle rounded-2xl flex flex-col items-center justify-center p-12 text-center my-6">
+                  <span className="material-symbols-outlined text-[64px] text-[var(--accent-secondary)] mb-4">dashboard</span>
+                  <h2 className="text-2xl font-bold text-fg mb-2">Sua Ferramenta de Tarefas está oculta</h2>
+                  <p className="text-fg-secondary max-w-md mb-6">Você desativou a ferramenta de planejamento de tarefas. Ative-a no menu &quot;Montar Espaço&quot; acima ou use a barra de navegação para acessar outras ferramentas configuradas.</p>
+                  <button 
+                    onClick={() => setShowConfig(true)}
+                    className="px-6 py-2.5 bg-[var(--accent-secondary)] hover:brightness-95 text-[var(--on-accent-secondary)] rounded-lg text-sm font-bold transition-colors cursor-pointer"
+                  >
+                    Ativar Ferramentas
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <HomeSkeleton />
+          )}
         </div>
-      ) : (
-        <div className="flex-1 bg-surface/50 border border-border-subtle rounded-2xl flex flex-col items-center justify-center p-12 text-center my-6">
-          <span className="material-symbols-outlined text-[64px] text-[var(--accent-secondary)] mb-4">dashboard</span>
-          <h2 className="text-2xl font-bold text-fg mb-2">Sua Ferramenta de Tarefas está oculta</h2>
-          <p className="text-fg-secondary max-w-md mb-6">Você desativou a ferramenta de planejamento de tarefas. Ative-a no menu &quot;Montar Espaço&quot; acima ou use a barra de navegação para acessar outras ferramentas configuradas.</p>
-          <button 
-            onClick={() => setShowConfig(true)}
-            className="px-6 py-2.5 bg-[var(--accent-secondary)] hover:brightness-95 text-[var(--on-accent-secondary)] rounded-lg text-sm font-bold transition-colors cursor-pointer"
-          >
-            Ativar Ferramentas
-          </button>
-        </div>
-      )}
+
+        {/* Painel 2: Anotações */}
+        {themeModules.notebooks && (
+          <div className="w-full shrink-0 snap-start pl-0.5">
+            {mountedTabs.has('anotacoes') ? (
+              <ModuleErrorBoundary moduleName="Anotações">
+                <NotebooksWorkspace
+                  allowScopeSwitch={true}
+                  organizations={notebookOrgs}
+                  dimensions={dimensaoOptions}
+                  currentUserId={userId}
+                />
+              </ModuleErrorBoundary>
+            ) : (
+              <AnotacoesSkeleton />
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

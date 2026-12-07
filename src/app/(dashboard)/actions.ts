@@ -12,6 +12,7 @@ import {
   resolveEdgeHmacSecret,
 } from '@/lib/edge-ticket';
 import { buildTenantZipUrl } from '@/lib/edge-urls';
+import { decryptTaskList, encryptTaskFields } from '@/lib/task-crypto';
 
 function toFriendlyTaskError(error: { code?: string; message?: string }): Error {
   if (error.code === '22023') {
@@ -106,6 +107,9 @@ export async function saveTask(taskData: Partial<Task>) {
   if (actionUser && !dataToSave.user_id) {
     dataToSave.user_id = actionUser.id;
   }
+
+  // Criptografia enc:v1: (fail-fast se chave mestra ausente)
+  dataToSave = encryptTaskFields(dataToSave);
 
   if (dataToSave.id) {
     // Upsert existing or new task with specific ID (optimistic creation)
@@ -225,18 +229,19 @@ export async function saveTaskWithSubtasksAction(parentTask: Partial<Task>, subt
     assigned_member_ids: resolveMembers(parentTask),
   });
 
-  // 2. UUIDs definitivos + payload ordenado
+  // 2. UUIDs definitivos + payload ordenado (subtarefas também cifradas com enc:v1:)
   const subtasksPayload = subtasks
     .filter((st) => (st.nome || '').trim().length > 0)
     .map((st, idx) => {
       const resolvedSubteams = resolveSubteams(st);
-      return {
+      return encryptTaskFields({
         id: st.id && UUID_REGEX.test(st.id) ? st.id : crypto.randomUUID(),
         parent_id: parentId,
         user_id: parentTask.user_id || actionUser.id,
         organization_id: parentTask.organization_id || null,
         is_personal: parentTask.is_personal ?? false,
         nome: (st.nome || '').trim(),
+        descricao: st.descricao ?? null,
         status: st.status || 'não iniciada',
         ordem_manual: idx,
         subteam_id: resolvedSubteams[0] ?? null,
@@ -247,7 +252,7 @@ export async function saveTaskWithSubtasksAction(parentTask: Partial<Task>, subt
         prioridade: st.prioridade || parentTask.prioridade || 'Baixa',
         dimensao: parentTask.dimensao || 'HUB',
         categoria: parentTask.categoria || null,
-      };
+      });
     });
 
   if (subtasksPayload.length > 0) {
@@ -346,9 +351,11 @@ export async function updateMultipleTasks(taskIds: string[], updates: Partial<Ta
     dataToSave.concluida_em = null;
   }
 
+  const encryptedUpdate = encryptTaskFields(dataToSave);
+
   const { error } = await supabase
     .from('tasks')
-    .update(dataToSave)
+    .update(encryptedUpdate)
     .in('id', taskIds);
 
   if (error) {
@@ -359,7 +366,7 @@ export async function updateMultipleTasks(taskIds: string[], updates: Partial<Ta
   // Propagate to subtasks
   await supabase
     .from('tasks')
-    .update(dataToSave)
+    .update(encryptedUpdate)
     .in('parent_id', taskIds);
 
   revalidatePath('/labdiv');
@@ -1002,33 +1009,35 @@ export async function updateAdvancedConfig(advancedSettings: Partial<AdvancedSet
   revalidatePath('/');
 }
 
-export async function updateThemePreferencesAction(theme: {
-  mode: string;
-  palette: string;
-  overrideOrgTheme?: boolean;
-}) {
-  const validModes = new Set(['system', 'light', 'dark']);
-  const validPalettes = new Set([
-    'purple-gold',
-    'blue-red',
-    'pink-green',
-    'cyan-amber',
-    'emerald-violet',
-    'labdiv',
-    'show-da-fisica',
-    'hs',
-  ]);
-  const safeMode = validModes.has(theme.mode) ? theme.mode : 'system';
-  const safePalette = validPalettes.has(theme.palette) ? theme.palette : 'purple-gold';
-  const safeOverride = Boolean(theme.overrideOrgTheme);
+export async function updateThemePreferencesAction(
+  theme: {
+    mode?: string;
+    appearance?: string;
+    palette?: string;
+    density?: string;
+    overrideOrgTheme?: boolean;
+    reducedMotion?: boolean;
+    modules?: Partial<{
+      tasks: boolean;
+      selfCare: boolean;
+      finances: boolean;
+      notebooks: boolean;
+      studio: boolean;
+    }>;
+  }
+) {
+  const { normalizePlatformThemePreferences } = await import('@/types/theme-preferences');
+  const normalized = normalizePlatformThemePreferences(theme as any);
 
   try {
     const { cookies } = await import('next/headers');
     const cookieStore = await cookies();
     const cookieOpts = { path: '/', maxAge: 31536000, sameSite: 'lax' as const };
-    cookieStore.set('aurtistic_mode', safeMode, cookieOpts);
-    cookieStore.set('aurtistic_palette', safePalette, cookieOpts);
-    cookieStore.set('aurtistic_override_org', safeOverride ? '1' : '0', cookieOpts);
+    cookieStore.set('aurtistic_mode', normalized.appearance, cookieOpts);
+    cookieStore.set('aurtistic_palette', normalized.palette, cookieOpts);
+    cookieStore.set('aurtistic_override_org', normalized.overrideOrgTheme ? '1' : '0', cookieOpts);
+    cookieStore.set('aurtistic_density', normalized.density, cookieOpts);
+    cookieStore.set('aurtistic_reduced_motion', normalized.reducedMotion ? '1' : '0', cookieOpts);
   } catch {}
 
   const supabase = await createClient();
@@ -1036,12 +1045,35 @@ export async function updateThemePreferencesAction(theme: {
   if (!user) return { ok: false, error: 'Não autenticado' };
 
   try {
+    const { data: profile } = await supabase
+      .from('user_profiles')
+      .select('features_config')
+      .eq('id', user.id)
+      .maybeSingle();
+
+    const existingModules = (profile?.features_config?.modules || {}) as Record<string, any>;
+    const nowIso = new Date().toISOString();
+
     await mergeUserFeaturesConfigServer(supabase, user.id, {
       theme: {
-        mode: safeMode,
-        palette: safePalette,
-        overrideOrgTheme: safeOverride,
-        updated_at: new Date().toISOString(),
+        version: 1,
+        appearance: normalized.appearance,
+        mode: normalized.appearance,
+        palette: normalized.palette,
+        density: normalized.density,
+        overrideOrgTheme: normalized.overrideOrgTheme,
+        reducedMotion: normalized.reducedMotion,
+        modules: normalized.modules,
+        updated_at: nowIso,
+      },
+      modules: {
+        ...existingModules,
+        tasks: normalized.modules.tasks,
+        selfCare: normalized.modules.selfCare,
+        finances: normalized.modules.finances,
+        notebooks: normalized.modules.notebooks,
+        studio: normalized.modules.studio,
+        updated_at: nowIso,
       },
       theme_origin: 'aurtistic_custom',
     });
@@ -1492,6 +1524,125 @@ export async function createProjectFromTaskAction(input: {
     return {
       ok: false,
       error: err instanceof Error ? err.message : 'Erro ao criar projeto a partir da tarefa.',
+    };
+  }
+}
+
+export async function exportUserTasksAction(): Promise<Task[]> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return [];
+
+  let query = supabase.from('tasks').select('*');
+  if (user.id === 'f2f1e6c9-a178-433f-9d87-37d6ce7ec94e') {
+    query = query.or(`user_id.eq.${user.id},is_personal.is.null,is_personal.eq.false`);
+  } else if (user.id === '7dcfe172-1cf0-4389-9abd-f340b1408386') {
+    query = query.or(`user_id.eq.${user.id},and(dimensao.eq.HUB,or(is_personal.is.null,is_personal.eq.false))`);
+  } else {
+    query = query.eq('is_personal', true).eq('user_id', user.id);
+  }
+
+  const { data } = await query;
+  return decryptTaskList(data || []);
+}
+
+export interface BatchScreenshotTaskInput {
+  nome: string;
+  descricao?: string | null;
+  dimensao?: string | null;
+  prioridade?: string | null;
+  organization_id?: string | null;
+}
+
+export async function createTasksBatchAction(
+  items: BatchScreenshotTaskInput[]
+): Promise<{ ok: true; tasks: Task[] } | { ok: false; error: string }> {
+  try {
+    if (!Array.isArray(items) || items.length === 0) {
+      return { ok: false, error: 'Nenhuma tarefa informada para criação.' };
+    }
+    if (items.length > 50) {
+      return { ok: false, error: 'Limite máximo de 50 tarefas por lote.' };
+    }
+
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) {
+      return { ok: false, error: 'Sessão expirada. Faça login novamente.' };
+    }
+
+    const { data: profile } = await supabase
+      .from('user_profiles')
+      .select('features_config')
+      .eq('id', user.id)
+      .single();
+
+    const defaultValues = profile?.features_config?.advanced_settings?.default_task_values || {};
+    const defaultStatus =
+      typeof defaultValues.status === 'string' && defaultValues.status.trim()
+        ? defaultValues.status.trim()
+        : 'não iniciada';
+    const defaultCategory =
+      typeof defaultValues.categoria === 'string' && defaultValues.categoria.trim()
+        ? defaultValues.categoria.trim()
+        : 'Geral';
+    const defaultPriority =
+      typeof defaultValues.prioridade === 'string' && defaultValues.prioridade.trim()
+        ? defaultValues.prioridade.trim()
+        : 'Média';
+
+    const encryptedRows = items
+      .map((item) => {
+        const nome = (item.nome || '').trim();
+        if (!nome) return null;
+        const orgId = item.organization_id && UUID_REGEX.test(item.organization_id)
+          ? item.organization_id
+          : null;
+        const payload: Partial<Task> = {
+          user_id: user.id,
+          nome,
+          descricao: item.descricao?.trim() || null,
+          dimensao: item.dimensao?.trim() || null,
+          prioridade: item.prioridade?.trim() || defaultPriority,
+          status: defaultStatus,
+          categoria: defaultCategory,
+          organization_id: orgId,
+          is_personal: orgId ? false : true,
+          concluida_em: null,
+        };
+        return encryptTaskFields(payload);
+      })
+      .filter((row): row is Partial<Task> => row !== null);
+
+    if (encryptedRows.length === 0) {
+      return { ok: false, error: 'Nenhuma tarefa com título válido.' };
+    }
+
+    const { data: inserted, error } = await supabase
+      .from('tasks')
+      .insert(encryptedRows)
+      .select('*');
+
+    if (error) {
+      return { ok: false, error: toFriendlyTaskError(error).message };
+    }
+
+    revalidatePath('/');
+    revalidatePath('/labdiv');
+    revalidatePath('/studio');
+
+    return {
+      ok: true,
+      tasks: decryptTaskList((inserted || []) as Task[]),
+    };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Erro ao criar tarefas em lote.',
     };
   }
 }

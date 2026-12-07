@@ -53,6 +53,9 @@ export function StudioLauncherView({ orgSlug }: { orgSlug?: string | null }) {
     openProject,
     setActiveProjectId,
     loadProjectCanvas,
+    resumableSession,
+    resumeLastSession,
+    dismissResumableSession,
   } = useStudio();
   const [renamingDraftKey, setRenamingDraftKey] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
@@ -396,7 +399,17 @@ export function StudioLauncherView({ orgSlug }: { orgSlug?: string | null }) {
                     />
                     <div className="min-w-0">
                       <span className="text-xs font-bold text-fg block truncate">{dim.label}</span>
-                      <span className="text-[10px] font-mono text-fg-muted">{aspect}</span>
+                      <span className="text-[10px] font-mono text-fg-muted">
+                        {aspect === '1:1'
+                          ? '1080 × 1080 px'
+                          : aspect === '4:5'
+                            ? '1080 × 1350 px'
+                            : aspect === '9:16'
+                              ? '1080 × 1920 px'
+                              : aspect === '16:9'
+                                ? '1920 × 1080 px'
+                                : `${dim.width} × ${dim.height} px`}
+                      </span>
                     </div>
                   </button>
                 );
@@ -764,7 +777,7 @@ export function StudioLauncherView({ orgSlug }: { orgSlug?: string | null }) {
               {isPersonal ? 'person' : 'corporate_fare'}
             </span>
             <span className="text-xs font-mono font-bold uppercase tracking-wider text-fg truncate">
-              {isPersonal ? 'Designer Pessoal' : tokens.displayName || 'Organização'}
+              {isPersonal ? 'Espaço Criativo' : tokens.displayName || 'Organização'}
             </span>
           </div>
 
@@ -773,20 +786,56 @@ export function StudioLauncherView({ orgSlug }: { orgSlug?: string | null }) {
 
         <div className="space-y-1">
           <span className="text-xs font-mono font-bold uppercase tracking-widest text-[var(--accent-secondary-text)]">
-            {isPersonal ? 'ESPAÇO PESSOAL ISOLADO' : tokens.badgeTag}
+            {isPersonal ? 'ESTÚDIO ISOLADO' : tokens.badgeTag}
           </span>
           <h1 className="text-2xl md:text-3xl font-black text-fg">
-            {isPersonal ? 'Meu Designer Pessoal' : 'HUB Studio'}
+            {isPersonal ? 'Designer' : 'HUB Studio'}
           </h1>
           <p className="text-xs text-fg-muted">
             {isPersonal
-              ? 'Crie artes pessoais com até 3 rascunhos separados da organização. Clique em um rascunho para editar na hora.'
+              ? 'Crie artes, carrosséis, peças gráficas e vídeos salvos no seu Cofre.'
               : isSimple
                 ? 'Escolha Criar ou Continuar abaixo para iniciar um material ou retomar seu trabalho.'
                 : 'Gerencie projetos em 5 fases, roteiros colaborativos, versões e criação visual.'}
           </p>
         </div>
       </header>
+
+      {resumableSession && (
+        <div
+          role="region"
+          aria-label="Continuar de onde parou"
+          className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl border border-[var(--accent-primary)]/35 bg-[var(--accent-primary)]/10 text-xs animate-in fade-in duration-200"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="material-symbols-outlined text-[18px] text-[var(--accent-primary-text)] shrink-0">
+              play_circle
+            </span>
+            <div className="min-w-0">
+              <span className="font-bold text-fg">Continuar de onde parou: </span>
+              <span className="text-fg-secondary truncate">{resumableSession.title}</span>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={resumeLastSession}
+              className="px-3 py-1 rounded-xl bg-[var(--accent-primary)] text-[var(--on-accent-primary)] font-bold hover:brightness-110 transition-all cursor-pointer"
+            >
+              Retomar
+            </button>
+            <button
+              type="button"
+              onClick={dismissResumableSession}
+              aria-label="Dispensar aviso"
+              title="Dispensar"
+              className="p-1 rounded-lg text-fg-muted hover:text-fg hover:bg-surface-hover transition-colors cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[16px]">close</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Continuar de onde parou / Lixeira da Organização */}
       {(drafts.length > 0 || showTrashView) && (

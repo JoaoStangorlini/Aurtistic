@@ -1,7 +1,7 @@
 // Este programa é um software livre (Licença AGPLv3)
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { useTheme } from './ThemeProvider';
 import { MatrixCodeRain } from '@/components/organizacoes/MatrixCodeRain';
@@ -47,7 +47,12 @@ function isPublicShowcaseRoute(pathname: string): boolean {
 export function GlobalOrgThemeBackdrop() {
   const pathname = usePathname();
   const { effectivePalette, resolvedMode, isStudioActive } = useTheme();
+  const [mounted, setMounted] = useState(false);
   const isLight = resolvedMode === 'light';
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   useEffect(() => {
     const doc = document.documentElement;
@@ -58,7 +63,7 @@ export function GlobalOrgThemeBackdrop() {
     }
   }, [pathname, effectivePalette]);
 
-  if (isPublicShowcaseRoute(pathname)) return null;
+  if (!mounted || isPublicShowcaseRoute(pathname)) return null;
 
   if (effectivePalette === 'hs') {
     return (
@@ -77,8 +82,8 @@ export function GlobalOrgThemeBackdrop() {
         className="pointer-events-none fixed inset-0 select-none z-0"
         style={{
           background: isLight
-            ? 'radial-gradient(circle at 80% 15%, rgba(0, 47, 254, 0.10) 0%, transparent 48%), radial-gradient(circle at 15% 80%, rgba(246, 0, 17, 0.08) 0%, transparent 48%)'
-            : 'radial-gradient(circle at 80% 15%, rgba(0, 212, 255, 0.16) 0%, transparent 45%), radial-gradient(circle at 15% 80%, rgba(255, 30, 86, 0.12) 0%, transparent 45%), radial-gradient(circle at 50% 50%, rgba(0, 47, 254, 0.10) 0%, transparent 55%)',
+            ? 'radial-gradient(circle at 15% 20%, rgba(220, 38, 38, 0.09) 0%, transparent 48%), radial-gradient(circle at 50% 50%, rgba(5, 150, 105, 0.07) 0%, transparent 48%), radial-gradient(circle at 85% 80%, rgba(0, 47, 254, 0.10) 0%, transparent 48%)'
+            : 'radial-gradient(circle at 15% 20%, rgba(225, 29, 72, 0.14) 0%, transparent 45%), radial-gradient(circle at 50% 50%, rgba(0, 230, 118, 0.10) 0%, transparent 48%), radial-gradient(circle at 85% 80%, rgba(0, 212, 255, 0.16) 0%, transparent 45%)',
         }}
       >
         <div
@@ -101,8 +106,8 @@ export function GlobalOrgThemeBackdrop() {
         className="pointer-events-none fixed inset-0 select-none z-0"
         style={{
           background: isLight
-            ? 'radial-gradient(circle at 10% 16%, rgba(15, 71, 128, 0.16) 0%, transparent 46%), radial-gradient(circle at 52% 48%, rgba(241, 67, 67, 0.10) 0%, transparent 48%), radial-gradient(circle at 88% 82%, rgba(255, 204, 0, 0.16) 0%, transparent 46%)'
-            : 'radial-gradient(circle at 12% 18%, rgba(15, 71, 128, 0.30) 0%, transparent 48%), radial-gradient(circle at 52% 48%, rgba(241, 67, 67, 0.14) 0%, transparent 50%), radial-gradient(circle at 88% 82%, rgba(255, 204, 0, 0.14) 0%, transparent 48%)',
+            ? 'radial-gradient(circle at 12% 18%, rgba(200, 30, 30, 0.12) 0%, transparent 46%), radial-gradient(circle at 52% 48%, rgba(245, 184, 0, 0.14) 0%, transparent 48%), radial-gradient(circle at 88% 82%, rgba(15, 71, 128, 0.14) 0%, transparent 46%)'
+            : 'radial-gradient(circle at 12% 18%, rgba(241, 67, 67, 0.18) 0%, transparent 48%), radial-gradient(circle at 52% 48%, rgba(255, 204, 0, 0.14) 0%, transparent 50%), radial-gradient(circle at 88% 82%, rgba(31, 159, 207, 0.22) 0%, transparent 48%)',
         }}
       />
     );

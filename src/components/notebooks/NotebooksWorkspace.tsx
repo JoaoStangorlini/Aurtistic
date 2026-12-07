@@ -871,7 +871,7 @@ export function NotebooksWorkspace({
       )}
 
       {/* Layout Principal: Sidebar de Cadernos + Lista de Entradas + Visualização/Editor */}
-      <div className="grid min-h-[540px] flex-1 grid-cols-1 lg:grid-cols-12">
+      <div className="grid min-h-[420px] lg:min-h-[480px] flex-1 grid-cols-1 lg:grid-cols-12">
         {/* Coluna 1: Lista lateral de Diários/Cadernos */}
         <aside className="border-b border-border-subtle bg-app/50 p-3 lg:col-span-3 lg:border-b-0 lg:border-r">
           <div className="mb-2 flex items-center justify-between px-1">
@@ -916,14 +916,14 @@ export function NotebooksWorkspace({
                         </span>
                       </span>
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs font-semibold text-fg">{nb.title}</div>
+                        <div className="truncate text-xs font-semibold text-fg">{nb.title || 'Sem título'}</div>
                         {nb.description && (
                           <div className="truncate text-[10px] text-fg-muted">{nb.description}</div>
                         )}
                       </div>
                     </button>
 
-                    <div className="ml-1 flex items-center gap-0.5 opacity-0 transition group-hover:opacity-100">
+                    <div className="ml-1 hidden items-center gap-0.5 group-hover:flex shrink-0">
                       <button
                         type="button"
                         title={`Editar ${labels.singular.toLowerCase()}`}
@@ -1008,11 +1008,11 @@ export function NotebooksWorkspace({
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-2.5 space-y-1.5">
+          <div className="flex-1 overflow-y-auto p-2.5 space-y-1.5 flex flex-col">
             {loadingEntries ? (
-              <div className="py-10 text-center text-xs text-fg-muted">Carregando registros...</div>
+              <div className="flex-1 flex items-center justify-center py-10 text-center text-xs text-fg-muted">Carregando registros...</div>
             ) : displayedEntries.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-border-subtle p-6 text-center text-xs text-fg-muted">
+              <div className="flex-1 flex items-center justify-center rounded-xl border border-dashed border-border-subtle p-6 text-center text-xs text-fg-muted">
                 {labels.emptyEntries}
               </div>
             ) : (

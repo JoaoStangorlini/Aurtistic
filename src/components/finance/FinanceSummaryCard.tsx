@@ -9,6 +9,15 @@ import React, {
   useMemo,
   useState,
 } from 'react';
+import dynamic from 'next/dynamic';
+
+const ImportFinanceScreenshotModal = dynamic(
+  () =>
+    import('./ImportFinanceScreenshotModal').then(
+      (mod) => mod.ImportFinanceScreenshotModal
+    ),
+  { ssr: false }
+);
 import {
   createFinanceAccountAction,
   createFinanceGoalAction,
@@ -263,6 +272,7 @@ export default function FinanceSummaryCard({
 
   // Modal de Lançamento (criar / editar)
   const [txModalOpen, setTxModalOpen] = useState(false);
+  const [importScreenshotOpen, setImportScreenshotOpen] = useState(false);
   const [editingTx, setEditingTx] = useState<FinanceTransaction | null>(null);
   const [txKind, setTxKind] = useState<FinanceTransactionKind>('expense');
   const [txTitle, setTxTitle] = useState('');
@@ -1019,7 +1029,15 @@ export default function FinanceSummaryCard({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setImportScreenshotOpen(true)}
+            className="inline-flex items-center gap-1 rounded-xl border border-border-subtle bg-app px-3 py-1.5 text-xs font-semibold text-fg transition-colors hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)] cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[16px]">add_photo_alternate</span>
+            Importar de print
+          </button>
           <button
             type="button"
             onClick={() => openNewTxModal('expense')}
@@ -1802,6 +1820,19 @@ export default function FinanceSummaryCard({
       )}
 
       {/* MODAL: LANÇAMENTO */}
+      {importScreenshotOpen && (
+        <ImportFinanceScreenshotModal
+          isOpen={importScreenshotOpen}
+          onClose={() => setImportScreenshotOpen(false)}
+          accounts={data?.accounts ?? []}
+          categories={data?.categories ?? []}
+          existingTransactions={data?.transactions ?? []}
+          dimensions={dimensionOptions ?? []}
+          defaultDimensao={filterDimension !== 'all' ? filterDimension : 'pessoal'}
+          onImported={() => loadDashboard(monthRef)}
+        />
+      )}
+
       {txModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"

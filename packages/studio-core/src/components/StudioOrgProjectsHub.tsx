@@ -103,12 +103,14 @@ export function StudioOrgProjectsHub({
   const [newObjectives, setNewObjectives] = useState('');
   const [newMethodology, setNewMethodology] = useState('');
   const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
 
   const [folderFormOpen, setFolderFormOpen] = useState(false);
   const [folderName, setFolderName] = useState('');
   const [folderParentId, setFolderParentId] = useState('');
   const [folderDimensao, setFolderDimensao] = useState('');
   const [savingFolder, setSavingFolder] = useState(false);
+  const [folderError, setFolderError] = useState<string | null>(null);
   const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
   const [editingFolderName, setEditingFolderName] = useState('');
   const [editingFolderDimensao, setEditingFolderDimensao] = useState('');
@@ -266,48 +268,68 @@ export function StudioOrgProjectsHub({
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim()) return;
-    if (!isPersonal && newVisibility === 'subteam' && !newSubteamId) return;
+    if (!isPersonal && newVisibility === 'subteam' && !newSubteamId) {
+      setCreateError('Selecione uma subequipe.');
+      return;
+    }
+    setCreateError(null);
     setCreating(true);
-    const res = await adapter.projects.create({
-      organizationId,
-      folderId: newFolderId || (folderFilter !== 'all' && folderFilter !== 'none' ? folderFilter : null),
-      dimensao: newDimensao.trim() || dimensaoFilter || null,
-      title: newTitle.trim(),
-      projectType: newType,
-      subteamId: isPersonal ? null : newSubteamId || null,
-      visibility: isPersonal ? 'org' : newVisibility,
-      objectivesMarkdown: newObjectives,
-      methodologyMarkdown: newMethodology,
-    });
-    setCreating(false);
-    if (res.ok && res.project) {
-      setCreateOpen(false);
-      setNewTitle('');
-      setNewDimensao('');
-      setNewFolderId('');
-      setNewObjectives('');
-      setNewMethodology('');
-      handleOpenProject(res.project.id);
+    try {
+      const res = await adapter.projects.create({
+        organizationId,
+        folderId: newFolderId || (folderFilter !== 'all' && folderFilter !== 'none' ? folderFilter : null),
+        dimensao: newDimensao.trim() || dimensaoFilter || null,
+        title: newTitle.trim(),
+        projectType: newType,
+        subteamId: isPersonal ? null : newSubteamId || null,
+        visibility: isPersonal ? 'org' : newVisibility,
+        objectivesMarkdown: newObjectives,
+        methodologyMarkdown: newMethodology,
+      });
+      if (res.ok && res.project) {
+        setCreateOpen(false);
+        setNewTitle('');
+        setNewDimensao('');
+        setNewFolderId('');
+        setNewObjectives('');
+        setNewMethodology('');
+        void loadProjects();
+        handleOpenProject(res.project.id);
+      } else {
+        setCreateError(res.error || 'Não foi possível criar o projeto.');
+      }
+    } catch (err) {
+      setCreateError(err instanceof Error ? err.message : 'Erro inesperado ao criar o projeto.');
+    } finally {
+      setCreating(false);
     }
   };
 
   const handleCreateFolder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!folderName.trim() || !adapter.projects.createFolder) return;
+    setFolderError(null);
     setSavingFolder(true);
-    const res = await adapter.projects.createFolder({
-      organizationId,
-      name: folderName.trim(),
-      parentFolderId: folderParentId || null,
-      dimensao: folderDimensao.trim() || null,
-    });
-    setSavingFolder(false);
-    if (res.ok) {
-      setFolderName('');
-      setFolderParentId('');
-      setFolderDimensao('');
-      setFolderFormOpen(false);
-      void loadProjects();
+    try {
+      const res = await adapter.projects.createFolder({
+        organizationId,
+        name: folderName.trim(),
+        parentFolderId: folderParentId || null,
+        dimensao: folderDimensao.trim() || null,
+      });
+      if (res.ok) {
+        setFolderName('');
+        setFolderParentId('');
+        setFolderDimensao('');
+        setFolderFormOpen(false);
+        void loadProjects();
+      } else {
+        setFolderError(res.error || 'Não foi possível criar a pasta.');
+      }
+    } catch (err) {
+      setFolderError(err instanceof Error ? err.message : 'Erro inesperado ao criar a pasta.');
+    } finally {
+      setSavingFolder(false);
     }
   };
 
@@ -475,10 +497,16 @@ export function StudioOrgProjectsHub({
               className="px-3 py-1.5 rounded-lg bg-surface border border-border-subtle text-fg"
             />
           </div>
+          {folderError && (
+            <p className="text-xs text-danger font-medium">{folderError}</p>
+          )}
           <div className="flex justify-end gap-2">
             <button
               type="button"
-              onClick={() => setFolderFormOpen(false)}
+              onClick={() => {
+                setFolderError(null);
+                setFolderFormOpen(false);
+              }}
               className="px-2.5 py-1 rounded-lg border border-border-subtle text-fg-muted hover:text-fg cursor-pointer"
             >
               Cancelar
@@ -596,7 +624,10 @@ export function StudioOrgProjectsHub({
             <div className="flex gap-2">
               <button
                 type="button"
-                onClick={() => setCreateOpen(false)}
+                onClick={() => {
+                  setCreateError(null);
+                  setCreateOpen(false);
+                }}
                 className="px-3 py-1.5 rounded-lg border border-border-subtle text-fg-secondary hover:text-fg cursor-pointer"
               >
                 Cancelar
@@ -610,6 +641,9 @@ export function StudioOrgProjectsHub({
               </button>
             </div>
           </div>
+          {createError && (
+            <p className="text-xs text-danger font-medium pt-1">{createError}</p>
+          )}
         </form>
       )}
 

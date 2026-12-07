@@ -14,6 +14,7 @@ interface SyncItemPayload {
   sizeBytes?: number;
   isDirectory?: boolean;
   hasPin?: boolean;
+  isPortignored?: boolean;
   isTempTaskAttachment?: boolean;
   expiresAt?: string | null;
   exifData?: Record<string, unknown>;
@@ -160,6 +161,7 @@ export async function POST(req: Request) {
     const sizeBytes = Math.max(0, Math.floor(Number(body.item?.sizeBytes) || 0));
     const isDirectory = Boolean(body.item?.isDirectory);
     const hasPin = Boolean(body.item?.hasPin);
+    const isPortignored = Boolean(body.item?.isPortignored);
     const cleanSha =
       typeof body.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(body.sha256.trim())
         ? body.sha256.trim().toLowerCase()
@@ -187,6 +189,7 @@ export async function POST(req: Request) {
         size_bytes: sizeBytes,
         is_directory: isDirectory,
         has_pin: hasPin,
+        ...(typeof body.item?.isPortignored === 'boolean' ? { is_portignored: isPortignored } : {}),
         ...(isTempPersonalAttachment
           ? { is_temp_task_attachment: true, expires_at: resolvedTempExpiresAt }
           : {}),
@@ -235,6 +238,7 @@ export async function POST(req: Request) {
       size_bytes: sizeBytes,
       is_directory: isDirectory,
       has_pin: hasPin,
+      is_portignored: isPortignored,
       linked_task_ids: [],
       linked_task_id: null,
       ...(isTempPersonalAttachment

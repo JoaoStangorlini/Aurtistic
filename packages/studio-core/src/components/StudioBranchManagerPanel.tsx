@@ -17,6 +17,8 @@ export interface StudioBranchManagerPanelProps {
   commits: StudioDocumentCommit[];
   members: OrganizationMember[];
   canManageBranches: boolean;
+  activeDocId?: string;
+  onSelectDoc?: (docId: string) => void;
   onRefresh: () => Promise<void> | void;
 }
 
@@ -26,11 +28,23 @@ export function StudioBranchManagerPanel({
   commits,
   members,
   canManageBranches,
+  activeDocId,
+  onSelectDoc,
   onRefresh,
 }: StudioBranchManagerPanelProps) {
   const adapter = useStudioHostAdapter();
-  const [selectedDocId, setSelectedDocId] = useState(documents[0]?.id || '');
+  const [selectedDocId, setSelectedDocId] = useState(activeDocId || documents[0]?.id || '');
   const [selectedBranchId, setSelectedBranchId] = useState('');
+
+  useEffect(() => {
+    if (activeDocId && documents.some((d) => d.id === activeDocId)) {
+      setSelectedDocId(activeDocId);
+      setSelectedBranchId('');
+    } else if (!documents.some((d) => d.id === selectedDocId)) {
+      setSelectedDocId(documents[0]?.id || '');
+      setSelectedBranchId('');
+    }
+  }, [activeDocId, documents, selectedDocId]);
   const [hunks, setHunks] = useState<Array<{ value: string; added?: boolean; removed?: boolean }>>([]);
   const [outdated, setOutdated] = useState(false);
   const [loadingDiff, setLoadingDiff] = useState(false);
@@ -146,7 +160,7 @@ export function StudioBranchManagerPanel({
     <div className="backdrop-card p-3 sm:p-4 space-y-4 text-xs">
       <div className="flex items-center gap-2 pb-2 border-b border-border-subtle">
         <span className="material-symbols-outlined text-[18px] text-[var(--accent-primary-text)]">
-          source_branching
+          account_tree
         </span>
         <div>
           <h3 className="font-black uppercase tracking-wider text-fg text-xs">
@@ -162,7 +176,12 @@ export function StudioBranchManagerPanel({
       {documents.length > 1 && (
         <select
           value={selectedDocId}
-          onChange={(e) => setSelectedDocId(e.target.value)}
+          onChange={(e) => {
+            const nextId = e.target.value;
+            setSelectedDocId(nextId);
+            setSelectedBranchId('');
+            onSelectDoc?.(nextId);
+          }}
           className="w-full px-3 py-1.5 rounded-lg border border-border-subtle bg-elevated text-fg"
         >
           {documents.map((d) => (

@@ -2,9 +2,10 @@
 // Motor compartilhado de Identidade Visual (IDV) por Organização
 
 export type OrgBrandSlug = 'show-da-fisica' | 'labdiv' | 'hs';
+export type OrgBrandThemeId = OrgBrandSlug | 'personal';
 
 export interface OrgBrandTokens {
-  themeId: OrgBrandSlug;
+  themeId: OrgBrandThemeId;
   displayName: string;
   badgeTag: string;
   bgApp: string;
@@ -38,11 +39,11 @@ export const ORG_BRAND_PRESETS: Record<string, OrgBrandTokens> = {
     bgSurface: '#090e24',
     textPrimary: '#ffffff',
     textMuted: '#93c5fd',
-    primaryColor: '#00D4FF',
-    secondaryColor: '#FFE600',
-    tertiaryColor: '#FF1E56',
+    primaryColor: '#E11D48',
+    secondaryColor: '#00E676',
+    tertiaryColor: '#00D4FF',
     containerColor: '#002FFE',
-    accents: ['#FF1E56', '#00D4FF', '#00FF66', '#FFE600'],
+    accents: ['#E11D48', '#00E676', '#00D4FF', '#002FFE'],
     fontDisplay: "'Orbitron', sans-serif",
     fontBody: "'Inter', 'Plus Jakarta Sans', sans-serif",
     googleFontsHref:
@@ -50,10 +51,10 @@ export const ORG_BRAND_PRESETS: Record<string, OrgBrandTokens> = {
     uppercaseTitles: true,
     letterSpacingTitle: '0.08em',
     glowIntensity: 1.2,
-    titleShadowCss: '0 0 10px rgba(0, 212, 255, 0.8), 0 0 25px rgba(255, 30, 86, 0.5), 0 0 45px rgba(0, 102, 255, 0.4)',
-    borderStyleCss: '1.5px solid rgba(0, 212, 255, 0.5)',
+    titleShadowCss: '0 0 10px rgba(225, 29, 72, 0.7), 0 0 25px rgba(0, 230, 118, 0.45), 0 0 45px rgba(0, 212, 255, 0.4)',
+    borderStyleCss: '1.5px solid rgba(225, 29, 72, 0.5)',
     tricolorTitlePreset: true,
-    defaultPostTitle: '[r:SHOW] [b:DE] [g:FÍSICA]',
+    defaultPostTitle: '[r:SHOW] [g:DE] [b:FÍSICA]',
     defaultPostBody:
       'Você sabia que *Marie Curie* foi a primeira pessoa a ganhar *dois Prêmios Nobel* em campos diferentes?',
   },
@@ -65,11 +66,11 @@ export const ORG_BRAND_PRESETS: Record<string, OrgBrandTokens> = {
     bgSurface: '#0d1524',
     textPrimary: '#f8fafc',
     textMuted: '#94a3b8',
-    primaryColor: '#1F9FCF',
+    primaryColor: '#F14343',
     secondaryColor: '#FFCC00',
-    tertiaryColor: '#F14343',
+    tertiaryColor: '#1F9FCF',
     containerColor: '#0F4780',
-    accents: ['#1F9FCF', '#F14343', '#FFCC00', '#0F4780'],
+    accents: ['#F14343', '#FFCC00', '#1F9FCF', '#0F4780'],
     fontDisplay: "'Space Grotesk', 'Inter', sans-serif",
     fontBody: "'Inter', sans-serif",
     googleFontsHref:
@@ -77,8 +78,8 @@ export const ORG_BRAND_PRESETS: Record<string, OrgBrandTokens> = {
     uppercaseTitles: false,
     letterSpacingTitle: '-0.02em',
     glowIntensity: 0.75,
-    titleShadowCss: '0 0 14px rgba(31, 159, 207, 0.35), 0 4px 20px rgba(241, 67, 67, 0.20)',
-    borderStyleCss: '1.5px solid rgba(31, 159, 207, 0.35)',
+    titleShadowCss: '0 0 14px rgba(241, 67, 67, 0.35), 0 4px 20px rgba(31, 159, 207, 0.25)',
+    borderStyleCss: '1.5px solid rgba(241, 67, 67, 0.35)',
     tricolorTitlePreset: false,
     defaultPostTitle: 'Ciência Aberta no *IFUSP*',
     defaultPostBody:
@@ -86,17 +87,17 @@ export const ORG_BRAND_PRESETS: Record<string, OrgBrandTokens> = {
   },
   hs: {
     themeId: 'hs',
-    displayName: 'Hackerspace IFUSP',
-    badgeTag: '[SYSTEM] HACKERSPACE • IFUSP',
-    bgApp: '#080808',
-    bgSurface: '#101412',
+    displayName: 'HUB Studio (Hackerspace)',
+    badgeTag: '[SYSTEM] HUB STUDIO • IFUSP',
+    bgApp: '#060a08',
+    bgSurface: '#0d1410',
     textPrimary: '#e2f1e8',
     textMuted: '#86efac',
     primaryColor: '#00ff66',
-    secondaryColor: '#ffcc00',
-    tertiaryColor: '#06b6d4',
+    secondaryColor: '#10b981',
+    tertiaryColor: '#34d399',
     containerColor: '#0b2918',
-    accents: ['#00ff66', '#ffcc00', '#06b6d4'],
+    accents: ['#00ff66', '#10b981', '#059669', '#34d399'],
     fontDisplay: "'JetBrains Mono', monospace",
     fontBody: "'Open Sans', 'Inter', sans-serif",
     googleFontsHref:
@@ -107,7 +108,7 @@ export const ORG_BRAND_PRESETS: Record<string, OrgBrandTokens> = {
     titleShadowCss: '0 0 10px rgba(0, 255, 102, 0.6)',
     borderStyleCss: '1px solid rgba(0, 255, 102, 0.35)',
     tricolorTitlePreset: false,
-    defaultPostTitle: '[g:> HACKERSPACE] [y:OFICINA]',
+    defaultPostTitle: '[g:> HUB STUDIO] [g:OFICINA]',
     defaultPostBody:
       'Bancadas abertas de *eletrônica*, *impressão 3D* e hardware livre todas as semanas no IFUSP.',
   },
@@ -163,7 +164,7 @@ export function resolvePersonalStudioTokens(
     : ['#3b82f6', '#8b5cf6', '#ec4899', '#10b981'];
 
   return {
-    themeId: 'hs',
+    themeId: 'personal',
     displayName: 'Meu Studio',
     badgeTag: 'STUDIO PESSOAL',
     bgApp: isDark ? '#090d16' : '#f8fafc',

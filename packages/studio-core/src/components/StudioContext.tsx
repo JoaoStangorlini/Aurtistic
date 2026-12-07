@@ -51,6 +51,15 @@ function hashDataUrl(value: string): string {
   return `${(h >>> 0).toString(36)}_${value.length.toString(36)}`;
 }
 
+export interface ResumableSessionInfo {
+  stage: StudioStage;
+  projectId?: string | null;
+  draftId?: string | null;
+  draftSlot?: number | null;
+  editorType?: StudioEditorType;
+  title: string;
+}
+
 interface StudioContextValue {
   organizationId?: string | null;
   orgSlug?: string | null;
@@ -218,6 +227,9 @@ interface StudioContextValue {
   edgeSyncStatus: 'online' | 'retrying' | 'offline';
   activeProjectId: string | null;
   setActiveProjectId: (id: string | null) => void;
+  resumableSession: ResumableSessionInfo | null;
+  resumeLastSession: () => void;
+  dismissResumableSession: () => void;
   openProject: (projectId: string) => void;
   closeProject: () => void;
   loadProjectCanvas: (slides: StudioSlide[], aspect: AspectRatioKey, projectType?: StudioProjectType | null) => void;
@@ -262,6 +274,7 @@ export function StudioProvider({
   const [maskModalLayerId, setMaskModalLayerId] = useState<string | null>(null);
   const [maskModalMaskId, setMaskModalMaskId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<StudioDraft[]>([]);
+  const [resumableSession, setResumableSession] = useState<ResumableSessionInfo | null>(null);
   const [activeDraftSlot, setActiveDraftSlot] = useState<number | null>(null);
   const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
   const [activeEditorType, setActiveEditorType] = useState<StudioEditorType>('imagem');
@@ -640,15 +653,29 @@ export function StudioProvider({
               updatedAt?: number;
             };
             if (parsed.stage && parsed.stage !== 'launcher') {
-              targetStage = parsed.stage;
-              if (parsed.draftSlot === 1 || parsed.draftSlot === 2 || parsed.draftSlot === 3) {
-                targetSlot = parsed.draftSlot;
+              const matchedDraft =
+                (parsed.draftId
+                  ? mergedDrafts.find((d) => d.draftId === parsed.draftId || d.id === parsed.draftId)
+                  : undefined) ||
+                (parsed.draftSlot
+                  ? mergedDrafts.find((d) => d.slotIndex === parsed.draftSlot)
+                  : undefined);
+              if (parsed.projectId || matchedDraft) {
+                setResumableSession({
+                  stage: parsed.stage,
+                  projectId: parsed.projectId || null,
+                  draftId: parsed.draftId || matchedDraft?.draftId || matchedDraft?.id || null,
+                  draftSlot: parsed.draftSlot ?? matchedDraft?.slotIndex ?? null,
+                  editorType: parsed.editorType,
+                  title: matchedDraft?.title || (parsed.projectId ? 'Último projeto aberto' : 'Último rascunho'),
+                });
               }
-              if (parsed.draftId) targetDraftId = parsed.draftId;
-              if (parsed.projectId) targetProject = parsed.projectId;
-              if (parsed.editorType) setActiveEditorType(parsed.editorType);
             }
           }
+          if (isFinalAttempt) {
+            sessionRestoredRef.current = true;
+          }
+          return;
         }
         if (qMode === 'imagem' || qMode === 'grafica' || qMode === 'video') {
           setActiveEditorType(qMode);
@@ -2594,6 +2621,30 @@ export function StudioProvider({
         fillEventPlaceholders,
         activeSliderId, setActiveSliderId, helpMode, setHelpMode, lastSavedAt, edgeSyncStatus,
         activeProjectId, setActiveProjectId, openProject, closeProject, loadProjectCanvas,
+        resumableSession,
+        resumeLastSession: () => {
+          if (!resumableSession) return;
+          const s = resumableSession;
+          setResumableSession(null);
+          if (s.projectId) {
+            setActiveProjectId(s.projectId);
+            setStage(s.stage === 'editor' ? 'editor' : 'project');
+            return;
+          }
+          const match =
+            (s.draftId ? drafts.find((d) => d.draftId === s.draftId || d.id === s.draftId) : undefined) ||
+            (s.draftSlot ? drafts.find((d) => d.slotIndex === s.draftSlot) : undefined) ||
+            drafts[0];
+          if (match) {
+            loadDraft(match);
+          }
+        },
+        dismissResumableSession: () => {
+          setResumableSession(null);
+          try {
+            window.localStorage.removeItem(sessionStorageKey);
+          } catch {}
+        },
       }}
     >
       {children}

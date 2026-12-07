@@ -41,7 +41,7 @@ function sanitizeNavbarAvatarUrl(raw: unknown): string | null {
 }
 
 export default function AurtisticNavbar() {
-  const { resolvedMode, paletteDef, isStudioActive } = useTheme();
+  const { resolvedMode, paletteDef, isStudioActive, modules: themeModules } = useTheme();
   const { startTour } = useCoachMarks();
   const [user, setUser] = useState<any>(null);
   const [profile, setProfile] = useState<any>(null);
@@ -260,7 +260,7 @@ export default function AurtisticNavbar() {
     },
     curriculo: { name: customLabels.curriculo || 'Currículo', href: '/curriculo' },
     portfolio: { name: customLabels.portfolio || 'Portfólio', href: '/portfolio' },
-    servidor: { name: customLabels.servidor || 'Meus Arquivos', href: '/studio' },
+    servidor: { name: customLabels.servidor || 'Studio', href: '/studio' },
     organizacoes: { name: orgsLabel, href: '/studio' },
     extra: { name: customLabels.extra || 'Aba Extra', href: customLinks.extra || '#' }
   };
@@ -277,21 +277,22 @@ export default function AurtisticNavbar() {
 
   const visibleTabs = orderedTabs.filter((t: string) => {
     if (!activeTabs.includes(t)) return false;
-    if (t === 'tasks' && !modulesConfig.tasks) return false;
+    if (t === 'tasks' && (!modulesConfig.tasks || !themeModules.tasks)) return false;
     if (t === 'resumo' && !modulesConfig.resumo) return false;
     if (t === 'curriculo' && !modulesConfig.curriculo) return false;
     if (t === 'portfolio' && !modulesConfig.portfolio) return false;
-    if (t === 'servidor' && !modulesConfig.servidor) return false;
+    if (t === 'servidor' && (!modulesConfig.servidor || !themeModules.studio)) return false;
+    if (t === 'organizacoes' && !themeModules.studio) return false;
     return true;
   });
 
   // Macro-grupos de navegação para máxima clareza e eliminação de sobrecarga
-  const hasTasks = modulesConfig.tasks && activeTabs.includes('tasks');
-  const hasOrgs = modulesConfig.servidor && activeTabs.includes('organizacoes');
-  const hasServidor = modulesConfig.servidor && activeTabs.includes('servidor');
+  const hasTasks = modulesConfig.tasks && themeModules.tasks && activeTabs.includes('tasks');
+  const hasOrgs = modulesConfig.servidor && themeModules.studio && activeTabs.includes('organizacoes');
+  const hasServidor = modulesConfig.servidor && themeModules.studio && activeTabs.includes('servidor');
   const hasOrgsOrServer = hasOrgs || hasServidor;
 
-  const isOrgsActive = pathname === '/labdiv' || pathname === '/organizacoes' || pathname === '/studio' || pathname === '/servidor';
+  const isOrgsActive = pathname === '/labdiv' || pathname === '/organizacoes' || pathname === '/studio' || pathname === '/servidor' || pathname === '/designer';
   // Studio (Cofre + Organizações + Projetos) é a landing padrão; LabDiv é sub-aba dentro do Studio
   const orgsHref = hasOrgsOrServer ? '/studio' : '/labdiv';
 
@@ -328,16 +329,16 @@ export default function AurtisticNavbar() {
   return (
     <>
       <header className="sticky top-0 w-full z-50 bg-app/90 backdrop-blur-xl border-b border-border-subtle shrink-0">
-        <div className="flex justify-between items-center px-4 md:px-8 py-2 w-full gap-4">
+        <div className="flex justify-between items-center px-3 sm:px-4 lg:px-8 py-2 w-full gap-2 sm:gap-3 lg:gap-4 min-w-0">
         
         {/* Left: Themed Chameleon Logo */}
-        <div className="flex justify-start items-center gap-2 shrink-0">
+        <div className="flex justify-start items-center gap-2 min-w-0 shrink max-w-[140px] sm:max-w-none overflow-hidden">
           <ThemedAurtisticLogo size="lg" showTagline={false} linkToHome={true} />
         </div>
 
 
         {/* Center: Navigation Links Agrupados (Enxutos & Funcionais) */}
-        <nav className="hidden md:flex justify-center gap-5 lg:gap-8 items-center flex-1 mx-4" data-tour="nav-tabs">
+        <nav className="hidden md:flex justify-center gap-3 lg:gap-6 xl:gap-8 items-center flex-1 min-w-0 mx-2 lg:mx-4 whitespace-nowrap" data-tour="nav-tabs">
           {/* 1. Tarefas */}
           {hasTasks && (
             <Link 
@@ -392,7 +393,7 @@ export default function AurtisticNavbar() {
                     : 'text-fg-secondary hover:text-[var(--accent-primary)]'
                 }`}
               >
-                <span>Identidade</span>
+                <span>Social</span>
                 <span className={`material-symbols-outlined text-[16px] transition-transform duration-200 ${isIdentityDropdownOpen ? 'rotate-180 text-[var(--accent-secondary)]' : ''}`}>
                   expand_more
                 </span>
@@ -443,18 +444,18 @@ export default function AurtisticNavbar() {
         </nav>
 
         {/* Right: Busca Global (Ctrl+K) + Report Pulsante + Ajuda (?) + Auth State */}
-        <div className="flex justify-end items-center gap-2 sm:gap-2.5">
+        <div className="flex justify-end items-center gap-1 sm:gap-2 shrink-0">
           {/* Busca Global Unificada (Ctrl+K / /) */}
           <button
             type="button"
             onClick={() => setIsSpotlightOpen(true)}
-            className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-full border border-border-subtle bg-surface hover:border-[var(--accent-primary)] text-fg-muted hover:text-fg text-xs transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-1.5 rounded-full border border-border-subtle bg-surface hover:border-[var(--accent-primary)] text-fg-muted hover:text-fg text-xs transition-colors cursor-pointer shrink-0"
             title="Busca Global (Ctrl+K ou /)"
             aria-label="Abrir busca global"
           >
             <span className="material-symbols-outlined text-[16px]">search</span>
-            <span className="hidden md:inline">Buscar</span>
-            <kbd className="hidden sm:inline text-[10px] font-mono px-1.5 py-0.5 rounded bg-app border border-border-subtle">
+            <span className="hidden lg:inline">Buscar</span>
+            <kbd className="hidden xl:inline text-[10px] font-mono px-1.5 py-0.5 rounded bg-app border border-border-subtle">
               Ctrl+K
             </kbd>
           </button>
@@ -517,7 +518,7 @@ export default function AurtisticNavbar() {
               <div 
                 onClick={() => setIsSettingsOpen(!isSettingsOpen)}
                 data-tour="profile-menu-trigger"
-                className="flex items-center gap-2 pl-1 pr-3 py-1.5 rounded-full border border-border-subtle bg-surface hover:border-[var(--accent-primary)] hover:bg-[var(--accent-primary)]/10 transition-colors cursor-pointer shrink-0"
+                className="flex items-center gap-1.5 sm:gap-2 pl-1 pr-1.5 sm:pr-3 py-1 sm:py-1.5 rounded-full border border-border-subtle bg-surface hover:border-[var(--accent-primary)] hover:bg-[var(--accent-primary)]/10 transition-colors cursor-pointer shrink-0"
               >
                 <div className="w-7 h-7 rounded-full overflow-hidden bg-surface-hover flex items-center justify-center border border-[var(--accent-secondary)] shrink-0">
                   {activeAvatarUrl ? (
@@ -531,31 +532,23 @@ export default function AurtisticNavbar() {
                     <span className="material-symbols-outlined text-[16px] text-fg">person</span>
                   )}
                 </div>
-                <span className="text-fg text-xs font-bold uppercase tracking-wider hidden sm:inline">{displayName}</span>
-                <span className="material-symbols-outlined text-[16px] text-fg-secondary hover:text-[var(--accent-secondary)] transition-colors">settings</span>
+                <span className="text-fg text-xs font-bold uppercase tracking-wider hidden lg:inline max-w-[110px] truncate">{displayName}</span>
+                <span className="material-symbols-outlined text-[16px] text-fg-secondary hover:text-[var(--accent-secondary)] transition-colors hidden sm:inline">settings</span>
               </div>
 
               {isSettingsOpen && (
-                <div className="absolute right-0 mt-2 w-72 max-h-[calc(100dvh-80px)] overflow-y-auto bg-surface border border-border-subtle rounded-2xl shadow-2xl py-1 z-50">
+                <div className="absolute right-0 mt-2 w-72 max-w-[calc(100vw-24px)] max-h-[calc(100dvh-80px)] overflow-y-auto bg-surface border border-border-subtle rounded-2xl shadow-2xl py-2 z-[120]">
                   {/* Cabeçalho do Usuário */}
                   <div className="px-4 py-2.5 border-b border-border-subtle bg-app">
                     <p className="text-xs font-bold text-fg truncate">{displayName}</p>
                     <p className="text-[11px] text-fg-muted truncate">{user?.email}</p>
                   </div>
 
-                  {/* BLOCO 1: Espaço de Trabalho & Arquivos */}
+                  {/* BLOCO 1: Espaço de Trabalho */}
                   <div className="py-1">
                     <div className="px-4 py-1 text-[10px] font-black uppercase tracking-wider text-fg-muted">
                       Espaço de Trabalho
                     </div>
-                    <Link 
-                      href="/studio"
-                      onClick={() => setIsSettingsOpen(false)}
-                      className="w-full text-left px-4 py-2 text-xs text-[var(--accent-secondary)] hover:bg-surface-hover transition-colors flex items-center gap-2.5 font-bold"
-                    >
-                      <span className="material-symbols-outlined text-[18px]">folder_special</span>
-                      <span>Meus Arquivos</span>
-                    </Link>
 
                     {adminAccess.hasAccess && (
                       <Link

@@ -6,6 +6,7 @@ import { issueUserStorageSession } from '@/lib/edge-ticket';
 import { getUserOrganizationsAction } from '@/app/(dashboard)/organizacoes/actions';
 import { PRIMARY_ADMIN_UUID } from '@/lib/portfolio-catalog';
 import { isUuid } from '@/lib/validators';
+import { decryptTaskList } from '@/lib/task-crypto';
 import { UserVaultWorkspace } from '@/components/servidor/UserVaultWorkspace';
 
 export const dynamic = 'force-dynamic';
@@ -78,33 +79,30 @@ export default async function StudioPage({
     redirect('/login?next=/studio');
   }
 
-  // Emite sessão de armazenamento isolada por usuário via Ticket HMAC-SHA256
-  let session;
-  try {
-    session = await issueUserStorageSession(supabase, user.id);
-  } catch (err) {
+  // Emite sessão de armazenamento isolada por usuário e carrega dados independentes em paralelo
+  const fallbackProfile: import('@/types').UserStorageProfile = {
+    user_id: user.id,
+    root_folder_slug: user.id,
+    public_slug: `criativo-${user.id.slice(0, 6).toLowerCase()}`,
+    storage_role: 'member',
+    approval_status: 'pending',
+    approved_at: null,
+    approved_by: null,
+    quota_limit_bytes: 0,
+    temp_quota_bytes: null,
+    temp_quota_expires_at: null,
+    temp_quota_reason: null,
+    used_bytes: 0,
+    pinned_folders: [],
+    preferences: { defaultView: 'grid', reducedMotion: true },
+    last_sync_at: null,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
+
+  const sessionPromise = issueUserStorageSession(supabase, user.id).catch((err) => {
     console.error('[StudioPage] Erro ao emitir sessão de storage:', err);
-    // Em caso de falha de segredo em produção ou erro crítico, retorne perfil estritamente bloqueado
-    const fallbackProfile: import('@/types').UserStorageProfile = {
-      user_id: user.id,
-      root_folder_slug: user.id,
-      public_slug: `criativo-${user.id.slice(0, 6).toLowerCase()}`,
-      storage_role: 'member',
-      approval_status: 'pending',
-      approved_at: null,
-      approved_by: null,
-      quota_limit_bytes: 0,
-      temp_quota_bytes: null,
-      temp_quota_expires_at: null,
-      temp_quota_reason: null,
-      used_bytes: 0,
-      pinned_folders: [],
-      preferences: { defaultView: 'grid', reducedMotion: true },
-      last_sync_at: null,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    };
-    session = {
+    return {
       profile: fallbackProfile,
       isApprovedForStorage: false,
       effectiveQuotaBytes: 0,
@@ -149,10 +147,34 @@ export default async function StudioPage({
       },
       serverUrl: 'https://storage.hublabdiv.com.br',
     };
-  }
+  });
 
-  // Busca organizações das quais o usuário é membro para navegação no Cofre da Organização
-  const userOrgsRes = await getUserOrganizationsAction();
+  const [
+    session,
+    userOrgsRes,
+    { data: shareLinks },
+    { data: rawUserTasks },
+    { data: userProfileData },
+  ] = await Promise.all([
+    sessionPromise,
+    getUserOrganizationsAction(),
+    supabase
+      .from('share_links')
+      .select('*')
+      .eq('user_id', user.id)
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('tasks')
+      .select('*')
+      .eq('user_id', user.id)
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('user_profiles')
+      .select('username, features_config')
+      .eq('id', user.id)
+      .maybeSingle(),
+  ]);
+
   let rawOrgs = userOrgsRes.ok ? userOrgsRes.organizations || [] : [];
 
   const memberOrgIds = (rawOrgs || [])
@@ -168,33 +190,42 @@ export default async function StudioPage({
       ? `user_id.eq.${user.id},organization_id.in.(${memberOrgIds.join(',')})`
       : null;
 
-  const indexedFiles: any[] = [];
-  const PAGE_SIZE = 1000;
-  for (let offset = 0; offset < 10000; offset += PAGE_SIZE) {
-    let pageQuery = supabase
-      .from('user_files_index')
-      .select(LIGHT_INDEX_COLUMNS);
-    pageQuery = scopeFilterOr ? pageQuery.or(scopeFilterOr) : pageQuery.eq('user_id', user.id);
-    const { data: pageRows } = await pageQuery
-      .order('created_at', { ascending: false })
-      .range(offset, offset + PAGE_SIZE - 1);
-    if (!Array.isArray(pageRows) || pageRows.length === 0) break;
-    indexedFiles.push(...pageRows);
-    if (pageRows.length < PAGE_SIZE) break;
-  }
-
-  // Carrega exif_data exclusivamente de atalhos de pasta (poucas linhas) para preservar resolução cross-scope
   let shortcutsMetaQuery = supabase
     .from('user_files_index')
     .select('id, exif_data')
     .or('mime_type.eq.inode/directory+shortcut,relative_path.ilike.%.shortcut.json')
     .limit(200);
-  if (scopeFilterOr) {
-    shortcutsMetaQuery = shortcutsMetaQuery.or(scopeFilterOr);
-  } else {
-    shortcutsMetaQuery = shortcutsMetaQuery.eq('user_id', user.id);
+  shortcutsMetaQuery = scopeFilterOr
+    ? shortcutsMetaQuery.or(scopeFilterOr)
+    : shortcutsMetaQuery.eq('user_id', user.id);
+
+  const PAGE_SIZE = 1000;
+  let firstPageQuery = supabase
+    .from('user_files_index')
+    .select(LIGHT_INDEX_COLUMNS);
+  firstPageQuery = scopeFilterOr ? firstPageQuery.or(scopeFilterOr) : firstPageQuery.eq('user_id', user.id);
+
+  const [{ data: firstPageRows }, { data: shortcutMetaRows }] = await Promise.all([
+    firstPageQuery.order('created_at', { ascending: false }).range(0, PAGE_SIZE - 1),
+    shortcutsMetaQuery,
+  ]);
+
+  const indexedFiles: any[] = Array.isArray(firstPageRows) ? [...firstPageRows] : [];
+  if (Array.isArray(firstPageRows) && firstPageRows.length === PAGE_SIZE) {
+    for (let offset = PAGE_SIZE; offset < 10000; offset += PAGE_SIZE) {
+      let pageQuery = supabase
+        .from('user_files_index')
+        .select(LIGHT_INDEX_COLUMNS);
+      pageQuery = scopeFilterOr ? pageQuery.or(scopeFilterOr) : pageQuery.eq('user_id', user.id);
+      const { data: pageRows } = await pageQuery
+        .order('created_at', { ascending: false })
+        .range(offset, offset + PAGE_SIZE - 1);
+      if (!Array.isArray(pageRows) || pageRows.length === 0) break;
+      indexedFiles.push(...pageRows);
+      if (pageRows.length < PAGE_SIZE) break;
+    }
   }
-  const { data: shortcutMetaRows } = await shortcutsMetaQuery;
+
   const shortcutExifById = new Map<string, Record<string, unknown>>();
   for (const row of shortcutMetaRows || []) {
     if (row?.id && row.exif_data) {
@@ -205,26 +236,7 @@ export default async function StudioPage({
     row.exif_data = shortcutExifById.get(row.id) || {};
   }
 
-  // Busca links de compartilhamento do usuário
-  const { data: shareLinks } = await supabase
-    .from('share_links')
-    .select('*')
-    .eq('user_id', user.id)
-    .order('created_at', { ascending: false });
-
-  // Busca tarefas do usuário para vinculação direta
-  const { data: userTasks } = await supabase
-    .from('tasks')
-    .select('*')
-    .eq('user_id', user.id)
-    .order('created_at', { ascending: false });
-
-  // Busca perfil para obter nome/username amigável e avatar
-  const { data: userProfileData } = await supabase
-    .from('user_profiles')
-    .select('username, features_config')
-    .eq('id', user.id)
-    .maybeSingle();
+  const userTasks = decryptTaskList(rawUserTasks || []);
 
   const userAvatarUrl =
     user.user_metadata?.avatar_url ||

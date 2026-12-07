@@ -11,23 +11,23 @@ import type { InitiativeIdvDefinition } from './types';
 
 export const HACKERSPACE_IDV: InitiativeIdvDefinition = {
   id: 'hs',
-  name: 'Hackerspace IFUSP',
-  shortLabel: 'Hackerspace',
+  name: 'HUB Studio (Hackerspace IFUSP)',
+  shortLabel: 'HUB Studio',
   colors: {
     primary: '#00FF66',
     primaryContainer: '#0B2918',
-    secondary: '#FFCC00',
-    tertiary: '#06B6D4',
+    secondary: '#10B981',
+    tertiary: '#34D399',
     bgApp: '#060a08',
-    bgSurface: '#101412',
-    brandVariants: ['#00FF66', '#059669', '#FFCC00', '#06B6D4'],
+    bgSurface: '#0d1410',
+    brandVariants: ['#00FF66', '#10B981', '#059669', '#34D399'],
   },
   lightColors: {
     primary: '#059669',
     primaryContainer: '#047857',
-    secondary: '#D97706',
-    tertiary: '#0891B2',
-    bgApp: '#F8FAFC',
+    secondary: '#10B981',
+    tertiary: '#065F46',
+    bgApp: '#F2FBF6',
     bgSurface: '#FFFFFF',
   },
   fonts: {

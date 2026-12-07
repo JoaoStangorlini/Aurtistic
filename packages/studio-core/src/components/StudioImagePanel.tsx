@@ -123,21 +123,21 @@ export function StudioImagePanel() {
       {/* 2 Subperfis Enxutos (sem <button> aninhado, sticky no topo) */}
       <div className="sticky top-0 z-10 bg-surface/95 backdrop-blur-md flex items-center gap-1 p-1 rounded-xl border border-border-subtle">
         <div
-          className={`flex-1 py-1 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 transition-all ${
+          className={`flex-1 min-w-0 py-1 px-1.5 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-all ${
             subTab === 'library' ? 'bg-[#FFCC00] text-black shadow-xs' : 'text-fg-secondary hover:text-fg'
           }`}
         >
-          <button type="button" onClick={() => setSubTab('library')} className="cursor-pointer">
+          <button type="button" onClick={() => setSubTab('library')} className="cursor-pointer truncate">
             Galeria & Envio
           </button>
           <StudioHelpTooltip helpKey="image.library" />
         </div>
         <div
-          className={`flex-1 py-1 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 transition-all ${
+          className={`flex-1 min-w-0 py-1 px-1.5 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-all ${
             subTab === 'framing' ? 'bg-[#FFCC00] text-black shadow-xs' : 'text-fg-secondary hover:text-fg'
           }`}
         >
-          <button type="button" onClick={() => setSubTab('framing')} className="cursor-pointer">
+          <button type="button" onClick={() => setSubTab('framing')} className="cursor-pointer truncate">
             Enquadramento
           </button>
           <StudioHelpTooltip helpKey="image.framing" />
@@ -149,22 +149,22 @@ export function StudioImagePanel() {
       {subTab === 'library' && (
         <div className="space-y-3">
           {/* Botões de Ação */}
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#FFCC00] text-[#121212] font-bold text-xs hover:bg-[#FFD633] transition-all cursor-pointer shadow-sm"
+              className="flex-1 min-w-[90px] flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-[#FFCC00] text-[#121212] font-bold text-xs hover:bg-[#FFD633] transition-all cursor-pointer shadow-sm"
             >
-              <span className="material-symbols-outlined text-[16px]">upload_file</span>
-              <span>Upload</span>
+              <span className="material-symbols-outlined text-[16px] shrink-0">upload_file</span>
+              <span className="truncate">Upload</span>
             </button>
             <button
               type="button"
               onClick={handleOpenVault}
-              className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-border-subtle bg-app text-fg font-bold text-xs hover:bg-surface-hover transition-all cursor-pointer shadow-sm"
+              className="flex-1 min-w-[110px] flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl border border-border-subtle bg-app text-fg font-bold text-xs hover:bg-surface-hover transition-all cursor-pointer shadow-sm"
             >
-              <span className="material-symbols-outlined text-[16px]">folder_shared</span>
-              <span>Cofre Pessoal / Org</span>
+              <span className="material-symbols-outlined text-[16px] shrink-0">folder_shared</span>
+              <span className="truncate">Cofre Pessoal / Org</span>
             </button>
           </div>
 
@@ -178,7 +178,7 @@ export function StudioImagePanel() {
                 Nenhuma imagem adicionada. Faça upload ou selecione do cofre.
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-2">
                 {imageLayers.map((img, idx) => (
                   <div
                     key={img.id}

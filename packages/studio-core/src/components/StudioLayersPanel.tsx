@@ -55,7 +55,7 @@ export function StudioLayersPanel() {
     };
     document.addEventListener('mousedown', onDown);
     window.addEventListener('keydown', onKey);
-    window.addEventListener('scroll', close, true);
+    window.addEventListener('scroll', close, { passive: true, capture: true });
     window.addEventListener('resize', close);
     return () => {
       document.removeEventListener('mousedown', onDown);

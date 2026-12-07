@@ -126,6 +126,10 @@ export function StudioCanvasStage({
     duplicateSlide,
     removeSlide,
     reorderSlides,
+    canUndo,
+    canRedo,
+    undo,
+    redo,
   } = useStudio();
   const { tokens } = useOrganizationBrand();
 
@@ -1506,7 +1510,7 @@ export function StudioCanvasStage({
     updateOffset();
     const vv = window.visualViewport;
     vv?.addEventListener('resize', updateOffset);
-    vv?.addEventListener('scroll', updateOffset);
+    vv?.addEventListener('scroll', updateOffset, { passive: true });
     window.addEventListener('resize', updateOffset);
     return () => {
       vv?.removeEventListener('resize', updateOffset);
@@ -3082,8 +3086,30 @@ export function StudioCanvasStage({
           setVaultTargetShapeId(null);
         }}
       />
-      {/* Pílula flutuante de navegação de telas ACIMA do canvas (topo central) */}
-      <div ref={slideMenuRef} data-stage-ui="true" className="absolute top-2.5 left-1/2 -translate-x-1/2 z-30 flex items-center pointer-events-auto">
+      {/* Pílula flutuante de navegação de telas + Undo/Redo ACIMA do canvas (topo central) */}
+      <div ref={slideMenuRef} data-stage-ui="true" className="absolute top-2.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 pointer-events-auto">
+        <div className="flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-surface/95 border border-border-subtle shadow-md backdrop-blur-md">
+          <button
+            type="button"
+            disabled={!canUndo}
+            onClick={undo}
+            title="Desfazer (Ctrl+Z)"
+            aria-label="Desfazer"
+            className="p-1 rounded-full text-fg hover:bg-elevated disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[15px]">undo</span>
+          </button>
+          <button
+            type="button"
+            disabled={!canRedo}
+            onClick={redo}
+            title="Refazer (Ctrl+Y)"
+            aria-label="Refazer"
+            className="p-1 rounded-full text-fg hover:bg-elevated disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[15px]">redo</span>
+          </button>
+        </div>
         <div className="relative">
           <button
             type="button"
@@ -3230,7 +3256,7 @@ export function StudioCanvasStage({
                   onClick={() => setActiveSlideId(prevSlide.id)}
                   title={`Ir para Tela ${curIdx}`}
                   style={{ ...leftSideStyle, backgroundColor: prevSlide.backgroundColor || '#07090e' }}
-                  className="hidden sm:flex absolute z-20 rounded-2xl border border-border-subtle opacity-45 hover:opacity-85 overflow-hidden shadow-lg transition-opacity cursor-pointer"
+                  className="hidden lg:flex absolute z-20 rounded-2xl border border-border-subtle opacity-45 hover:opacity-85 overflow-hidden shadow-lg transition-opacity cursor-pointer"
                 >
                   <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-full bg-surface/90 text-[10px] font-bold text-fg shadow">
                     Tela {curIdx}
@@ -3257,7 +3283,7 @@ export function StudioCanvasStage({
                   onClick={() => setActiveSlideId(nextSlide.id)}
                   title={`Ir para Tela ${curIdx + 2}`}
                   style={{ ...rightSideStyle, backgroundColor: nextSlide.backgroundColor || '#07090e' }}
-                  className="hidden sm:flex absolute z-20 rounded-2xl border border-border-subtle opacity-55 hover:opacity-90 overflow-hidden shadow-lg transition-opacity cursor-pointer"
+                  className="hidden lg:flex absolute z-20 rounded-2xl border border-border-subtle opacity-55 hover:opacity-90 overflow-hidden shadow-lg transition-opacity cursor-pointer"
                 >
                   {nextSlide.layers.slice(0, 6).map((l) => (
                     <div

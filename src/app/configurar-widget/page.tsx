@@ -1,6 +1,7 @@
 // Este programa é um software livre (Licença AGPLv3)
 import { createClient } from '@/utils/supabase/server';
 import { redirect } from 'next/navigation';
+import { decryptTaskList } from '@/lib/task-crypto';
 import WidgetConfigClient from './WidgetConfigClient';
 
 export const dynamic = 'force-dynamic';
@@ -24,7 +25,7 @@ export default async function ConfigurarWidgetPage() {
     <main className="min-h-full bg-transparent p-4 md:p-8">
       <WidgetConfigClient 
         userId={user.id} 
-        tasks={tasks || []} 
+        tasks={decryptTaskList(tasks || [])} 
       />
     </main>
   );

@@ -36,6 +36,8 @@ export interface SegmentedPillSwitchProps<T extends string = string> {
   className?: string;
   disabled?: boolean;
   ariaLabel?: string;
+  /** Progresso contínuo do scroll horizontal [0 .. options.length - 1] para sincronizar o indicador. */
+  scrollProgress?: number;
 }
 
 export interface SplashExpandProps {

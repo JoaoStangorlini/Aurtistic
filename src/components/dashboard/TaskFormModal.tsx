@@ -396,6 +396,21 @@ export function TaskFormModal({
 
       const rawDims = selectedDimensions.length > 0 ? selectedDimensions : [formData.dimensao || 'HUB'];
       const dimsToSave = Array.from(new Set(rawDims));
+      const inheritAttrs = advancedSettings?.inherit_parent_attributes !== false;
+
+      const pendingInlineSubtask =
+        canCreateChildInModal && newSubtaskTitle.trim()
+          ? [{
+              id: crypto.randomUUID(),
+              nome: newSubtaskTitle.trim(),
+              status: 'não iniciada',
+              parent_id: formData.id,
+              subteam_id: null,
+              assigned_subteam_ids: [],
+              assigned_member_ids: [],
+            } as Partial<Task>]
+          : [];
+      const effectiveLocalSubtasks = [...localSubtasks, ...pendingInlineSubtask];
 
       for (let i = 0; i < dimsToSave.length; i++) {
         const currentDim = dimsToSave[i];
@@ -419,7 +434,7 @@ export function TaskFormModal({
           subteam_id: selectedSubs[0] ?? null,
         };
 
-        const subtasksForDim: Partial<Task>[] = localSubtasks.map((st) => {
+        const subtasksForDim: Partial<Task>[] = effectiveLocalSubtasks.map((st) => {
           const delegated = (st.assigned_subteam_ids?.length || 0) > 0 || (st.assigned_member_ids?.length || 0) > 0;
           const memberNames = members
             .filter(m => (st.assigned_member_ids || []).includes(m.id))
@@ -430,8 +445,16 @@ export function TaskFormModal({
             // Cópias para outras dimensões recebem novos IDs
             id: isFirst ? st.id : undefined,
             parent_id: taskId,
+            dimensao: currentDim,
             status: st.status || taskDataToSave.status || 'não iniciada',
             responsavel: delegated ? (memberNames || null) : (st.responsavel ?? taskDataToSave.responsavel ?? null),
+            ...(inheritAttrs ? {
+              categoria: st.categoria ?? taskDataToSave.categoria,
+              prazo: st.prazo ?? taskDataToSave.prazo,
+              prioridade: st.prioridade ?? taskDataToSave.prioridade,
+              is_personal: st.is_personal ?? taskDataToSave.is_personal,
+              organization_id: st.organization_id ?? taskDataToSave.organization_id,
+            } : {}),
           };
         });
 
@@ -515,34 +538,37 @@ export function TaskFormModal({
   const enableMultilevelSubtasks = advancedSettings?.enable_multilevel_subtasks !== false;
   const canCreateChildInModal = enableMultilevelSubtasks || !formData.parent_id;
 
+  const submitNewSubtask = () => {
+    if (!canCreateChildInModal) return;
+    if (!newSubtaskTitle.trim()) return;
+    const inheritAttrs = advancedSettings?.inherit_parent_attributes !== false;
+
+    const newSubtask: Partial<Task> = {
+      id: crypto.randomUUID(),
+      nome: newSubtaskTitle.trim(),
+      status: 'não iniciada',
+      parent_id: formData.id,
+      ...(inheritAttrs ? {
+        categoria: formData.categoria,
+        dimensao: formData.dimensao,
+        responsavel: formData.responsavel,
+        prazo: formData.prazo,
+        prioridade: formData.prioridade
+      } : {}),
+      subteam_id: null,
+      assigned_subteam_ids: [],
+      assigned_member_ids: [],
+    };
+
+    setLocalSubtasks([...localSubtasks, newSubtask]);
+    setNewSubtaskTitle('');
+  };
+
   const handleAddSubtask = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
       if (e.nativeEvent.isComposing) return;
       e.preventDefault();
-      if (!canCreateChildInModal) return;
-      if (!newSubtaskTitle.trim()) return;
-      const inheritAttrs = advancedSettings?.inherit_parent_attributes !== false;
-
-      const newSubtask: Partial<Task> = {
-        id: crypto.randomUUID(),
-        nome: newSubtaskTitle.trim(),
-        status: 'não iniciada',
-        parent_id: formData.id,
-        ...(inheritAttrs ? {
-          categoria: formData.categoria,
-          dimensao: formData.dimensao,
-          responsavel: formData.responsavel,
-          prazo: formData.prazo,
-          prioridade: formData.prioridade
-        } : {}),
-        subteam_id: null,
-        assigned_subteam_ids: [],
-        assigned_member_ids: [],
-      };
-
-      const updatedSubtasks = [...localSubtasks, newSubtask];
-      setLocalSubtasks(updatedSubtasks);
-      setNewSubtaskTitle('');
+      submitNewSubtask();
     }
   };
 
@@ -1186,15 +1212,25 @@ export function TaskFormModal({
                 </div>
 
                 {canCreateChildInModal ? (
-                  <div className="flex gap-2">
+                  <div className="flex items-center gap-1.5">
                     <input
                       type="text"
                       value={newSubtaskTitle}
                       onChange={(e) => setNewSubtaskTitle(e.target.value)}
                       onKeyDown={handleAddSubtask}
                       placeholder="Adicionar subtarefa (pressione Enter)"
-                      className="flex-1 bg-surface border border-border-subtle rounded-xl px-3.5 py-2 text-xs text-fg focus:outline-none focus:border-[#FFCC00]"
+                      className="flex-1 min-w-0 bg-surface border border-border-subtle rounded-xl px-3.5 py-2 text-xs text-fg focus:outline-none focus:border-[#FFCC00]"
                     />
+                    <button
+                      type="button"
+                      onClick={submitNewSubtask}
+                      disabled={!newSubtaskTitle.trim()}
+                      aria-label="Adicionar subtarefa"
+                      title="Adicionar subtarefa"
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#FFCC00] text-[#121212] font-black hover:brightness-110 transition-all disabled:opacity-40 cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-[18px]">chevron_right</span>
+                    </button>
                   </div>
                 ) : (
                   <p className="text-[11px] text-fg-muted px-1">

@@ -53,7 +53,7 @@ export function VaultSortControl({
     document.addEventListener('mousedown', handleOutside);
     window.addEventListener('keydown', handleEsc);
     window.addEventListener('resize', handleScrollOrResize);
-    window.addEventListener('scroll', handleScrollOrResize, true);
+    window.addEventListener('scroll', handleScrollOrResize, { passive: true, capture: true });
     return () => {
       document.removeEventListener('mousedown', handleOutside);
       window.removeEventListener('keydown', handleEsc);

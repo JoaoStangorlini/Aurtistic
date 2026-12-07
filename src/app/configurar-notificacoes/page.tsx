@@ -1,6 +1,7 @@
 // Este programa é um software livre (Licença AGPLv3)
 import { createClient } from '@/utils/supabase/server';
 import { getUserProfile } from '@/app/(dashboard)/actions';
+import { decryptTaskList } from '@/lib/task-crypto';
 import { redirect } from 'next/navigation';
 import NotificationsConfigClient from './NotificationsConfigClient';
 
@@ -60,7 +61,7 @@ export default async function ConfigurarNotificacoesPage() {
         <NotificationsConfigClient 
           initialConfig={currentNotificationsConfig} 
           userId={user.id}
-          tasks={userTasks}
+          tasks={decryptTaskList(userTasks)}
         />
       </div>
     </div>

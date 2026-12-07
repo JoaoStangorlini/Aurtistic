@@ -14,11 +14,19 @@ import {
   type ThemeMode,
   type ResolvedThemeMode,
   type ThemePaletteId,
-  type ThemePreferences,
   THEME_STORAGE_KEY,
-  DEFAULT_THEME_PREFERENCES,
   THEME_PALETTES,
+  getPaletteIconHref,
 } from '@/lib/theme-config';
+import {
+  type PlatformThemePreferences,
+  type ThemeAppearanceMode,
+  type ThemeDensityMode,
+  type ThemeModuleVisibility,
+  type RawPlatformThemeInput,
+  DEFAULT_PLATFORM_THEME_PREFERENCES,
+  normalizePlatformThemePreferences,
+} from '@/types/theme-preferences';
 import { updateThemePreferencesAction } from '@/app/(dashboard)/actions';
 import NextTopLoader from 'nextjs-toploader';
 import { Capacitor } from '@capacitor/core';
@@ -26,7 +34,12 @@ import { Preferences } from '@capacitor/preferences';
 
 interface ThemeContextType {
   mode: ThemeMode;
+  appearance: ThemeAppearanceMode;
   palette: ThemePaletteId;
+  density: ThemeDensityMode;
+  reducedMotion: boolean;
+  modules: ThemeModuleVisibility;
+  preferences: PlatformThemePreferences;
   effectivePalette: ThemePaletteId;
   activeOrgPalette: ThemePaletteId | null;
   setActiveOrgPalette: (palette: ThemePaletteId | null) => void;
@@ -37,22 +50,14 @@ interface ThemeContextType {
   resolvedMode: ResolvedThemeMode;
   setThemeMode: (mode: ThemeMode) => void;
   setThemePalette: (palette: ThemePaletteId) => void;
+  setThemeDensity: (density: ThemeDensityMode) => void;
+  setReducedMotion: (reduced: boolean) => void;
+  setModuleVisibility: (module: keyof ThemeModuleVisibility, visible: boolean) => void;
+  setThemeModules: (modules: Partial<ThemeModuleVisibility>) => void;
   paletteDef: (typeof THEME_PALETTES)[ThemePaletteId];
 }
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
-
-const VALID_PALETTES: ThemePaletteId[] = [
-  'purple-gold',
-  'blue-red',
-  'pink-green',
-  'cyan-amber',
-  'emerald-violet',
-  'labdiv',
-  'show-da-fisica',
-  'hs',
-];
-const VALID_MODES: ThemeMode[] = ['system', 'light', 'dark'];
 
 function getCookieValue(name: string): string | null {
   if (typeof document === 'undefined') return null;
@@ -60,38 +65,43 @@ function getCookieValue(name: string): string | null {
   return match ? decodeURIComponent(match[1]) : null;
 }
 
-function getInitialPreferences(): ThemePreferences {
+function getInitialPreferences(): PlatformThemePreferences {
   if (typeof window === 'undefined') {
-    return DEFAULT_THEME_PREFERENCES;
+    return DEFAULT_PLATFORM_THEME_PREFERENCES;
   }
   try {
     const raw = localStorage.getItem(THEME_STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw);
-      return {
-        mode: VALID_MODES.includes(parsed.mode) ? parsed.mode : 'system',
-        palette: VALID_PALETTES.includes(parsed.palette) ? parsed.palette : 'purple-gold',
-        overrideOrgTheme: Boolean(parsed.overrideOrgTheme),
-        updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : undefined,
-      };
+      return normalizePlatformThemePreferences(JSON.parse(raw) as RawPlatformThemeInput);
     }
   } catch {}
 
-  const ckMode = getCookieValue('aurtistic_mode') as ThemeMode | null;
-  const ckPalette = getCookieValue('aurtistic_palette') as ThemePaletteId | null;
+  const ckMode = getCookieValue('aurtistic_mode');
+  const ckPalette = getCookieValue('aurtistic_palette');
   const ckOverride = getCookieValue('aurtistic_override_org');
+  const ckDensity = getCookieValue('aurtistic_density');
+  const ckReducedMotion = getCookieValue('aurtistic_reduced_motion');
   const doc = document.documentElement;
-  const attrPalette = doc.getAttribute('data-theme-palette') as ThemePaletteId | null;
-  const resolvedPal = ckPalette && VALID_PALETTES.includes(ckPalette)
-    ? ckPalette
-    : attrPalette && THEME_PALETTES[attrPalette]
-      ? attrPalette
-      : 'purple-gold';
-  return {
-    mode: ckMode && VALID_MODES.includes(ckMode) ? ckMode : 'system',
-    palette: resolvedPal,
+  const attrPalette = doc.getAttribute('data-theme-palette');
+  const attrDensity = doc.getAttribute('data-theme-density');
+
+  return normalizePlatformThemePreferences({
+    appearance: (ckMode as ThemeAppearanceMode) || undefined,
+    palette: (ckPalette || attrPalette) as ThemePaletteId | undefined,
     overrideOrgTheme: ckOverride === '1',
-  };
+    density: (ckDensity || attrDensity) as ThemeDensityMode | undefined,
+    reducedMotion: ckReducedMotion === '1',
+  });
+}
+
+function writeThemeCookies(prefs: PlatformThemePreferences) {
+  try {
+    document.cookie = `aurtistic_palette=${encodeURIComponent(prefs.palette)}; path=/; max-age=31536000; SameSite=Lax`;
+    document.cookie = `aurtistic_mode=${encodeURIComponent(prefs.appearance)}; path=/; max-age=31536000; SameSite=Lax`;
+    document.cookie = `aurtistic_override_org=${prefs.overrideOrgTheme ? '1' : '0'}; path=/; max-age=31536000; SameSite=Lax`;
+    document.cookie = `aurtistic_density=${encodeURIComponent(prefs.density)}; path=/; max-age=31536000; SameSite=Lax`;
+    document.cookie = `aurtistic_reduced_motion=${prefs.reducedMotion ? '1' : '0'}; path=/; max-age=31536000; SameSite=Lax`;
+  } catch {}
 }
 
 function resolveSystemLuminance(): ResolvedThemeMode {
@@ -104,21 +114,27 @@ export function ThemeProvider({
   initialTheme,
 }: {
   children: ReactNode;
-  initialTheme?: Partial<ThemePreferences>;
+  initialTheme?: RawPlatformThemeInput;
 }) {
-  const [preferences, setPreferences] = useState<ThemePreferences>(() => {
+  const [preferences, setPreferences] = useState<PlatformThemePreferences>(() => {
     const fromStorage = getInitialPreferences();
+    const normalizedInit = initialTheme ? normalizePlatformThemePreferences(initialTheme) : undefined;
     const storageTs = fromStorage.updatedAt ? Date.parse(fromStorage.updatedAt) : 0;
-    const initTs = initialTheme?.updatedAt ? Date.parse(initialTheme.updatedAt) : 0;
-    const preferInitial = initTs > storageTs && Boolean(initialTheme?.palette || initialTheme?.mode);
-    return {
-      mode: (preferInitial ? initialTheme?.mode : fromStorage.mode) || initialTheme?.mode || fromStorage.mode,
-      palette: (preferInitial ? initialTheme?.palette : fromStorage.palette) || initialTheme?.palette || fromStorage.palette,
-      overrideOrgTheme: preferInitial
-        ? Boolean(initialTheme?.overrideOrgTheme)
-        : fromStorage.overrideOrgTheme ?? Boolean(initialTheme?.overrideOrgTheme),
-      updatedAt: (preferInitial ? initialTheme?.updatedAt : fromStorage.updatedAt) || initialTheme?.updatedAt,
-    };
+    const initTs = normalizedInit?.updatedAt ? Date.parse(normalizedInit.updatedAt) : 0;
+    const preferInitial = Boolean(normalizedInit && initTs > storageTs);
+    if (preferInitial && normalizedInit) {
+      return normalizedInit;
+    }
+    return normalizedInit
+      ? normalizePlatformThemePreferences({
+          ...normalizedInit,
+          ...fromStorage,
+          modules: {
+            ...normalizedInit.modules,
+            ...fromStorage.modules,
+          },
+        })
+      : fromStorage;
   });
 
   const [activeOrgPalette, setActiveOrgPalette] = useState<ThemePaletteId | null>(null);
@@ -138,13 +154,7 @@ export function ThemeProvider({
     const onStorage = (e: StorageEvent) => {
       if (e.key !== THEME_STORAGE_KEY || !e.newValue) return;
       try {
-        const parsed = JSON.parse(e.newValue);
-        setPreferences({
-          mode: VALID_MODES.includes(parsed.mode) ? parsed.mode : 'system',
-          palette: VALID_PALETTES.includes(parsed.palette) ? parsed.palette : 'purple-gold',
-          overrideOrgTheme: Boolean(parsed.overrideOrgTheme),
-          updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : undefined,
-        });
+        setPreferences(normalizePlatformThemePreferences(JSON.parse(e.newValue) as RawPlatformThemeInput));
       } catch {}
     };
     mql.addEventListener('change', onChange);
@@ -156,12 +166,16 @@ export function ThemeProvider({
   }, []);
 
   const resolvedMode: ResolvedThemeMode =
-    preferences.mode === 'system' ? systemLuminance : preferences.mode;
+    preferences.appearance === 'system' ? systemLuminance : preferences.appearance;
 
-  const effectivePalette: ThemePaletteId =
+  const rawEffectivePalette =
     activeOrgPalette && !preferences.overrideOrgTheme
       ? activeOrgPalette
       : preferences.palette;
+  const effectivePalette: ThemePaletteId =
+    rawEffectivePalette && THEME_PALETTES[rawEffectivePalette]
+      ? rawEffectivePalette
+      : 'purple-gold';
 
   const paletteDef = THEME_PALETTES[effectivePalette] || THEME_PALETTES['purple-gold'];
 
@@ -170,25 +184,24 @@ export function ThemeProvider({
     const doc = document.documentElement;
     doc.setAttribute('data-theme-mode', resolvedMode);
     doc.setAttribute('data-theme-palette', effectivePalette);
+    doc.setAttribute('data-override-org', preferences.overrideOrgTheme ? '1' : '0');
+    doc.setAttribute('data-theme-density', preferences.density);
+    doc.setAttribute('data-reduced-motion', preferences.reducedMotion ? 'true' : 'false');
     doc.style.colorScheme = resolvedMode;
 
-    // Atualiza a meta tag de cor da barra do navegador / PWA
+    // Atualiza a meta tag de cor da barra do navegador / PWA a partir do token CSS ativo
     let metaThemeColor = document.querySelector('meta[name="theme-color"]');
     if (!metaThemeColor) {
       metaThemeColor = document.createElement('meta');
       metaThemeColor.setAttribute('name', 'theme-color');
       document.head.appendChild(metaThemeColor);
     }
-    const themeBg = resolvedMode === 'light' ? '#F4F5F8' : '#121212';
+    const computedBg = getComputedStyle(doc).getPropertyValue('--bg-app').trim();
+    const themeBg = computedBg || (resolvedMode === 'light' ? '#F4F5F8' : '#121212');
     metaThemeColor.setAttribute('content', themeBg);
 
     // Atualiza dinamicamente o Favicon, Apple Touch Icon e Manifest da aba com base na paleta efetiva
-    const ORG_FAVICON_MAP: Record<string, string> = {
-      labdiv: '/icons/icon-cyan-amber.png',
-      'show-da-fisica': '/icons/icon-blue-red.png',
-      hackerspace: '/icons/icon-emerald-violet.png',
-    };
-    const iconHref = ORG_FAVICON_MAP[effectivePalette] || `/icons/icon-${effectivePalette}.png`;
+    const iconHref = getPaletteIconHref(effectivePalette);
     const iconRels = ['icon', 'shortcut icon', 'apple-touch-icon'];
     iconRels.forEach((rel) => {
       let linkEl = document.querySelector<HTMLLinkElement>(`link[rel="${rel}"]`);
@@ -215,21 +228,15 @@ export function ThemeProvider({
     }
 
     // Sincroniza cookies leves para renderização SSR Zero-FOUC
-    try {
-      document.cookie = `aurtistic_palette=${encodeURIComponent(preferences.palette)}; path=/; max-age=31536000; SameSite=Lax`;
-      document.cookie = `aurtistic_mode=${encodeURIComponent(preferences.mode)}; path=/; max-age=31536000; SameSite=Lax`;
-      document.cookie = `aurtistic_override_org=${preferences.overrideOrgTheme ? '1' : '0'}; path=/; max-age=31536000; SameSite=Lax`;
-    } catch {}
-  }, [resolvedMode, effectivePalette, preferences.palette, preferences.mode, preferences.overrideOrgTheme]);
+    writeThemeCookies(preferences);
+  }, [resolvedMode, effectivePalette, preferences]);
 
   // Persistência em storage e sincronização assíncrona com Supabase
-  const persistPreferences = useCallback((next: ThemePreferences) => {
-    const withTs: ThemePreferences = { ...next, updatedAt: new Date().toISOString() };
+  const persistPreferences = useCallback((next: PlatformThemePreferences) => {
+    const withTs: PlatformThemePreferences = { ...next, updatedAt: new Date().toISOString() };
     try {
       localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(withTs));
-      document.cookie = `aurtistic_palette=${encodeURIComponent(withTs.palette)}; path=/; max-age=31536000; SameSite=Lax`;
-      document.cookie = `aurtistic_mode=${encodeURIComponent(withTs.mode)}; path=/; max-age=31536000; SameSite=Lax`;
-      document.cookie = `aurtistic_override_org=${withTs.overrideOrgTheme ? '1' : '0'}; path=/; max-age=31536000; SameSite=Lax`;
+      writeThemeCookies(withTs);
     } catch {}
 
     if (Capacitor.isNativePlatform()) {
@@ -240,60 +247,139 @@ export function ThemeProvider({
     }
 
     // Persiste no Supabase user_profiles.features_config.theme silenciosamente
-    void updateThemePreferencesAction({
-      mode: withTs.mode,
-      palette: withTs.palette,
-      overrideOrgTheme: Boolean(withTs.overrideOrgTheme),
-    });
+    void updateThemePreferencesAction(withTs);
   }, []);
+
+  const updatePreferences = useCallback(
+    (updater: (prev: PlatformThemePreferences) => PlatformThemePreferences) => {
+      setPreferences((prev) => {
+        const next = updater(prev);
+        persistPreferences(next);
+        return next;
+      });
+    },
+    [persistPreferences]
+  );
 
   const setThemeMode = useCallback(
     (mode: ThemeMode) => {
-      const next: ThemePreferences = { ...preferences, mode, updatedAt: new Date().toISOString() };
-      setPreferences(next);
-      persistPreferences(next);
+      updatePreferences((prev) => ({ ...prev, appearance: mode }));
     },
-    [preferences, persistPreferences]
+    [updatePreferences]
   );
 
   const setThemePalette = useCallback(
     (palette: ThemePaletteId) => {
-      const next: ThemePreferences = { ...preferences, palette, updatedAt: new Date().toISOString() };
-      setPreferences(next);
-      persistPreferences(next);
+      const safePalette: ThemePaletteId = THEME_PALETTES[palette] ? palette : 'purple-gold';
+      updatePreferences((prev) => ({
+        ...prev,
+        palette: safePalette,
+        // Se estiver dentro de uma organização/dimensão e escolher uma paleta principal,
+        // ativa o "Forçar tema" para não travar a interface no tema da organização.
+        ...(activeOrgPalette && !['labdiv', 'show-da-fisica', 'hs'].includes(safePalette)
+          ? { overrideOrgTheme: true }
+          : {}),
+      }));
     },
-    [preferences, persistPreferences]
+    [updatePreferences, activeOrgPalette]
   );
 
   const setOverrideOrgTheme = useCallback(
     (overrideOrgTheme: boolean) => {
-      const next: ThemePreferences = { ...preferences, overrideOrgTheme, updatedAt: new Date().toISOString() };
-      setPreferences(next);
-      persistPreferences(next);
+      updatePreferences((prev) => ({ ...prev, overrideOrgTheme }));
     },
-    [preferences, persistPreferences]
+    [updatePreferences]
+  );
+
+  const setThemeDensity = useCallback(
+    (density: ThemeDensityMode) => {
+      updatePreferences((prev) => ({ ...prev, density }));
+    },
+    [updatePreferences]
+  );
+
+  const setReducedMotion = useCallback(
+    (reducedMotion: boolean) => {
+      updatePreferences((prev) => ({ ...prev, reducedMotion }));
+    },
+    [updatePreferences]
+  );
+
+  const setModuleVisibility = useCallback(
+    (module: keyof ThemeModuleVisibility, visible: boolean) => {
+      updatePreferences((prev) => {
+        const nextModules: ThemeModuleVisibility = {
+          ...prev.modules,
+          [module]: visible,
+        };
+        if (
+          !nextModules.tasks &&
+          !nextModules.selfCare &&
+          !nextModules.finances &&
+          !nextModules.notebooks
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          modules: nextModules,
+        };
+      });
+    },
+    [updatePreferences]
+  );
+
+  const setThemeModules = useCallback(
+    (modules: Partial<ThemeModuleVisibility>) => {
+      updatePreferences((prev) => {
+        const nextModules: ThemeModuleVisibility = {
+          ...prev.modules,
+          ...modules,
+        };
+        if (
+          !nextModules.tasks &&
+          !nextModules.selfCare &&
+          !nextModules.finances &&
+          !nextModules.notebooks
+        ) {
+          nextModules.tasks = true;
+        }
+        return {
+          ...prev,
+          modules: nextModules,
+        };
+      });
+    },
+    [updatePreferences]
   );
 
   const contextValue = useMemo(
     () => ({
-      mode: preferences.mode,
+      mode: preferences.appearance,
+      appearance: preferences.appearance,
       palette: preferences.palette,
+      density: preferences.density,
+      reducedMotion: preferences.reducedMotion,
+      modules: preferences.modules,
+      preferences,
       effectivePalette,
       activeOrgPalette,
       setActiveOrgPalette,
-      overrideOrgTheme: Boolean(preferences.overrideOrgTheme),
+      overrideOrgTheme: preferences.overrideOrgTheme,
       setOverrideOrgTheme,
       isStudioActive,
       setIsStudioActive,
       resolvedMode,
       setThemeMode,
       setThemePalette,
+      setThemeDensity,
+      setReducedMotion,
+      setModuleVisibility,
+      setThemeModules,
       paletteDef,
     }),
     [
-      preferences.mode,
-      preferences.palette,
-      preferences.overrideOrgTheme,
+      preferences,
       effectivePalette,
       activeOrgPalette,
       isStudioActive,
@@ -301,6 +387,10 @@ export function ThemeProvider({
       setThemeMode,
       setThemePalette,
       setOverrideOrgTheme,
+      setThemeDensity,
+      setReducedMotion,
+      setModuleVisibility,
+      setThemeModules,
       paletteDef,
     ]
   );
@@ -312,19 +402,28 @@ export function useTheme() {
   const ctx = useContext(ThemeContext);
   if (!ctx) {
     return {
-      mode: 'system' as ThemeMode,
-      palette: 'purple-gold' as ThemePaletteId,
-      effectivePalette: 'purple-gold' as ThemePaletteId,
+      mode: DEFAULT_PLATFORM_THEME_PREFERENCES.appearance as ThemeMode,
+      appearance: DEFAULT_PLATFORM_THEME_PREFERENCES.appearance,
+      palette: DEFAULT_PLATFORM_THEME_PREFERENCES.palette,
+      density: DEFAULT_PLATFORM_THEME_PREFERENCES.density,
+      reducedMotion: DEFAULT_PLATFORM_THEME_PREFERENCES.reducedMotion,
+      modules: DEFAULT_PLATFORM_THEME_PREFERENCES.modules,
+      preferences: DEFAULT_PLATFORM_THEME_PREFERENCES,
+      effectivePalette: DEFAULT_PLATFORM_THEME_PREFERENCES.palette,
       activeOrgPalette: null as ThemePaletteId | null,
       setActiveOrgPalette: () => {},
-      overrideOrgTheme: false,
+      overrideOrgTheme: DEFAULT_PLATFORM_THEME_PREFERENCES.overrideOrgTheme,
       setOverrideOrgTheme: () => {},
       isStudioActive: false,
       setIsStudioActive: () => {},
       resolvedMode: 'dark' as ResolvedThemeMode,
       setThemeMode: () => {},
       setThemePalette: () => {},
-      paletteDef: THEME_PALETTES['purple-gold'],
+      setThemeDensity: () => {},
+      setReducedMotion: () => {},
+      setModuleVisibility: () => {},
+      setThemeModules: () => {},
+      paletteDef: THEME_PALETTES[DEFAULT_PLATFORM_THEME_PREFERENCES.palette],
     };
   }
   return ctx;
@@ -335,6 +434,14 @@ export function useTheme() {
  */
 export function ThemedTopLoader() {
   const { paletteDef, resolvedMode } = useTheme();
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  if (!mounted) return null;
+
   const accentColor =
     resolvedMode === 'light' ? paletteDef.secondary.light : paletteDef.secondary.dark;
 

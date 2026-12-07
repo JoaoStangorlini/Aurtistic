@@ -46,6 +46,7 @@ interface AvScriptRowItemProps {
   columns: AvScriptColumn[];
   readOnly: boolean;
   onCellChange: (rowId: string, col: AvScriptColumn, nextVal: string) => void;
+  onSceneNameChange: (rowId: string, sceneName: string) => void;
   onMoveRow: (index: number, direction: -1 | 1) => void;
   onAddRow: (afterIndex: number) => void;
   onRemoveRow: (rowId: string) => void;
@@ -58,14 +59,32 @@ const AvScriptRowItem = React.memo(function AvScriptRowItem({
   columns,
   readOnly,
   onCellChange,
+  onSceneNameChange,
   onMoveRow,
   onAddRow,
   onRemoveRow,
 }: AvScriptRowItemProps) {
   return (
     <tr className="border-b border-border-subtle last:border-b-0 hover:bg-surface/40 align-top">
-      <td className="px-2.5 py-2 font-mono font-bold text-fg-secondary">
-        #{rowIdx + 1}
+      <td className="px-2.5 py-2 font-mono font-bold text-fg-secondary min-w-[128px]">
+        <div className="flex flex-col gap-1">
+          <span>#{rowIdx + 1}</span>
+          {readOnly ? (
+            row.sceneName ? (
+              <span className="font-sans font-medium text-[11px] text-fg break-words">
+                {row.sceneName}
+              </span>
+            ) : null
+          ) : (
+            <input
+              type="text"
+              value={row.sceneName ?? ''}
+              onChange={(e) => onSceneNameChange(row.id, e.target.value)}
+              placeholder="Nome da cena..."
+              className="w-full px-1.5 py-1 rounded bg-surface/60 border border-border-subtle font-sans font-normal text-[11px] text-fg focus:outline-none focus:border-accent-primary"
+            />
+          )}
+        </div>
       </td>
       {columns.map((col) => {
         const cellVal = row.cells[col.id]?.value ?? '';
@@ -201,6 +220,21 @@ export const StudioAvScriptEditor = React.memo(function StudioAvScriptEditor({
               updatedAt: new Date().toISOString(),
             },
           },
+        };
+      });
+      commitDoc({ ...currentDoc, rows: nextRows });
+    },
+    [commitDoc]
+  );
+
+  const handleSceneNameChange = useCallback(
+    (rowId: string, sceneName: string) => {
+      const currentDoc = docRef.current;
+      const nextRows = currentDoc.rows.map((r) => {
+        if (r.id !== rowId) return r;
+        return {
+          ...r,
+          sceneName,
         };
       });
       commitDoc({ ...currentDoc, rows: nextRows });
@@ -361,7 +395,7 @@ export const StudioAvScriptEditor = React.memo(function StudioAvScriptEditor({
   };
 
   return (
-    <div className="space-y-3 rounded-xl border border-border-subtle bg-app p-3 text-xs">
+    <div className="space-y-3 rounded-xl border border-border-subtle bg-app p-3 text-xs w-full max-w-full min-w-0 overflow-hidden">
       {/* Cabeçalho e KPIs */}
       <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-border-subtle">
         <div className="flex items-center gap-2 flex-wrap">
@@ -436,19 +470,26 @@ export const StudioAvScriptEditor = React.memo(function StudioAvScriptEditor({
         </form>
       )}
 
-      {/* Tabela multi-coluna */}
-      <div className="overflow-x-auto rounded-xl border border-border-subtle">
-        <table className="w-full border-collapse text-left min-w-[680px]">
+      {/* Tabela multi-coluna com scroll contido */}
+      <div className="w-full max-w-full overflow-x-auto overflow-y-auto max-h-[65vh] rounded-xl border border-border-subtle">
+        <table
+          className="w-full border-collapse text-left"
+          style={{
+            minWidth: `${Math.max(680, doc.columns.length * 180 + (readOnly ? 140 : 220))}px`,
+          }}
+        >
           <thead>
             <tr className="bg-surface border-b border-border-subtle">
-              <th className="px-2.5 py-2 font-bold text-fg-muted uppercase tracking-wider text-[10px] w-20">
+              <th className="px-2.5 py-2 font-bold text-fg-muted uppercase tracking-wider text-[10px] w-32 min-w-[128px]">
                 Cena
               </th>
               {doc.columns.map((col) => (
                 <th
                   key={col.id}
                   style={col.widthPct ? { width: `${col.widthPct}%` } : undefined}
-                  className="px-2.5 py-2 border-l border-border-subtle align-top"
+                  className={`px-2.5 py-2 border-l border-border-subtle align-top ${
+                    col.type === 'duration' ? 'min-w-[110px]' : 'min-w-[160px]'
+                  }`}
                 >
                   <div className="flex items-center justify-between gap-1">
                     {editingColId === col.id && !readOnly ? (
@@ -513,6 +554,7 @@ export const StudioAvScriptEditor = React.memo(function StudioAvScriptEditor({
                 columns={doc.columns}
                 readOnly={readOnly}
                 onCellChange={handleCellChange}
+                onSceneNameChange={handleSceneNameChange}
                 onMoveRow={handleMoveRow}
                 onAddRow={handleAddRow}
                 onRemoveRow={handleRemoveRow}

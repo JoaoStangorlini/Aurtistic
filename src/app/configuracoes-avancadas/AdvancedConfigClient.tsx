@@ -152,15 +152,16 @@ export default function AdvancedConfigClient({
             </h2>
             <div className="flex justify-between items-start gap-4">
               <div>
-                <h3 className="text-sm font-bold text-fg-secondary">Sobrescrever tema da organização</h3>
+                <h3 className="text-sm font-bold text-fg-secondary">Forçar tema</h3>
                 <p className="text-xs text-fg-muted mt-1">
-                  Quando ativado, o seu Tema Global escolhido no menu de perfil permanece ativo até dentro da aba Studio. Os templates, selos e fontes do Designer continuam fiéis à organização editada.
+                  Quando ativado, o tema escolhido permanece ativo globalmente em toda a plataforma, ignorando trocas automáticas ao navegar por LabDiv, Show de Física ou HUB Studio.
                 </p>
               </div>
               <button
                 type="button"
                 role="switch"
                 aria-checked={overrideOrgTheme}
+                aria-label="Forçar tema"
                 onClick={() => setOverrideOrgTheme(!overrideOrgTheme)}
                 className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
                   overrideOrgTheme ? 'bg-accent-primary' : 'bg-surface-hover border border-border-strong'

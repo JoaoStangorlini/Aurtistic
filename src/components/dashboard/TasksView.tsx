@@ -3,14 +3,12 @@
 
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { Task, TaskColumn, AgendaEvent, UserFileIndexRow } from '@/types';
 import type { StudioProjectType } from '@/types/studio-projects';
 import { useAurtisticMedia } from '@/components/media/AurtisticMediaContext';
 import { formatStorageBytes } from '@/lib/edge-urls';
-import { OrganizationManagementView } from '@/components/organizacoes/OrganizationManagementView';
 import { OrganizationScopeToolbar } from '@/components/organizacoes/OrganizationScopeToolbar';
-import { JoinOrganizationModal } from '@/components/organizacoes/JoinOrganizationModal';
-import { CreateOrganizationModal } from '@/components/organizacoes/CreateOrganizationModal';
 import {
   getUserOrganizationsAction,
   getOrganizationDetailsAction,
@@ -21,15 +19,37 @@ import { Badge, getBadgeColorClass } from './Badge';
 import { TagPicker } from '@/components/shared/TagPicker';
 import { listEntityTagsBatchAction } from '@/app/(dashboard)/tags-actions';
 import type { WorkspaceTag } from '@/lib/workspace-tags';
-import { TaskFormModal } from './TaskFormModal';
-import { EventFormModal } from './EventFormModal';
-import { ImportICSModal } from './ImportICSModal';
-import { BulkEditModal } from './BulkEditModal';
-import { OptionsEditorModal } from './OptionsEditorModal';
-import TaskCalendar from './TaskCalendar';
 import { useSearchParams, usePathname } from 'next/navigation';
 
-const FinanceSummaryCard = React.lazy(() => import('@/components/finance/FinanceSummaryCard'));
+const OrganizationManagementView = dynamic(
+  () => import('@/components/organizacoes/OrganizationManagementView').then((m) => m.OrganizationManagementView),
+  { ssr: false }
+);
+const JoinOrganizationModal = dynamic(
+  () => import('@/components/organizacoes/JoinOrganizationModal').then((m) => m.JoinOrganizationModal),
+  { ssr: false }
+);
+const CreateOrganizationModal = dynamic(
+  () => import('@/components/organizacoes/CreateOrganizationModal').then((m) => m.CreateOrganizationModal),
+  { ssr: false }
+);
+const TaskFormModal = dynamic(() => import('./TaskFormModal').then((m) => m.TaskFormModal), { ssr: false });
+const EventFormModal = dynamic(() => import('./EventFormModal').then((m) => m.EventFormModal), { ssr: false });
+const ImportICSModal = dynamic(() => import('./ImportICSModal').then((m) => m.ImportICSModal), { ssr: false });
+const ImportScreenshotModal = dynamic(
+  () => import('@/components/tarefas/ImportScreenshotModal').then((m) => m.ImportScreenshotModal),
+  { ssr: false }
+);
+const BulkEditModal = dynamic(() => import('./BulkEditModal').then((m) => m.BulkEditModal), { ssr: false });
+const OptionsEditorModal = dynamic(() => import('./OptionsEditorModal').then((m) => m.OptionsEditorModal), { ssr: false });
+const TaskCalendar = dynamic(() => import('./TaskCalendar'), {
+  ssr: false,
+  loading: () => <div className="h-72 rounded-2xl bg-surface border border-border-subtle animate-pulse" />,
+});
+const FinanceSummaryCard = dynamic(() => import('@/components/finance/FinanceSummaryCard'), {
+  ssr: false,
+  loading: () => <div className="h-64 rounded-2xl bg-surface border border-border-subtle animate-pulse" />,
+});
 import {
   mergeDimensionsWithOrganizations,
   extractDimensionOptionsFromColumns,
@@ -334,7 +354,56 @@ export function TasksView({
 
 
   const STORAGE_COLS_V7_KEY = 'aurtistic_visible_columns_v7';
+  const TASKS_PRIVACY_MASK_KEY = 'aurtistic_tasks_privacy_masked';
+  const TASKS_START_MASKED_KEY = 'aurtistic_tasks_start_masked';
   const DEFAULT_ESSENTIAL_EXTRA_COLS = ['responsavel'];
+
+  const [isPrivacyMasked, setIsPrivacyMasked] = useState(false);
+  const [startPrivacyMasked, setStartPrivacyMasked] = useState(false);
+
+  useEffect(() => {
+    try {
+      const startClosed = localStorage.getItem(TASKS_START_MASKED_KEY) === 'true';
+      setStartPrivacyMasked(startClosed);
+      if (startClosed) {
+        setIsPrivacyMasked(true);
+      } else if (localStorage.getItem(TASKS_PRIVACY_MASK_KEY) === 'true') {
+        setIsPrivacyMasked(true);
+      }
+    } catch { }
+  }, []);
+
+  const togglePrivacyMask = useCallback(() => {
+    setIsPrivacyMasked((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(TASKS_PRIVACY_MASK_KEY, String(next));
+      } catch { }
+      return next;
+    });
+  }, []);
+
+  const toggleStartPrivacyMasked = useCallback(() => {
+    setStartPrivacyMasked((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(TASKS_START_MASKED_KEY, String(next));
+        if (next) {
+          localStorage.setItem(TASKS_PRIVACY_MASK_KEY, 'true');
+          setIsPrivacyMasked(true);
+        }
+      } catch { }
+      return next;
+    });
+  }, []);
+
+  const maskTaskText = useCallback(
+    (text: string | null | undefined) => {
+      if (!text) return '';
+      return isPrivacyMasked ? '••••••••••••' : text;
+    },
+    [isPrivacyMasked]
+  );
 
   const [visibleExtraCols, setVisibleExtraCols] = useState<string[]>(DEFAULT_ESSENTIAL_EXTRA_COLS);
 
@@ -380,6 +449,7 @@ export function TasksView({
   const [isEventModalOpen, setIsEventModalOpen] = useState(false);
   const [eventToEdit, setEventToEdit] = useState<AgendaEvent | null>(null);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [isScreenshotModalOpen, setIsScreenshotModalOpen] = useState(false);
 
   const [expandedTasks, setExpandedTasks] = useState<string[]>([]);
 
@@ -700,6 +770,7 @@ export function TasksView({
   const [inlineSubtaskParentId, setInlineSubtaskParentId] = useState<string | null>(null);
   const [inlineSubtaskTitle, setInlineSubtaskTitle] = useState('');
   const inlineSubtaskInputRef = useRef<HTMLInputElement>(null);
+  const [quickTaskTitle, setQuickTaskTitle] = useState('');
 
   const accordion = useTaskAccordion();
   const [deleteCascadeTarget, setDeleteCascadeTarget] = useState<{
@@ -784,6 +855,51 @@ export function TasksView({
     setInlineSubtaskParentId(parentId);
     setInlineSubtaskTitle('');
     setTimeout(() => inlineSubtaskInputRef.current?.focus(), 20);
+  };
+
+  const handleCreateQuickTask = async () => {
+    const cleanTitle = quickTaskTitle.trim();
+    if (!cleanTitle) return;
+
+    const maxOrder = localTasks
+      .filter((t) => !t.parent_id)
+      .reduce((max, t) => Math.max(max, t.ordem_manual || 0), 0);
+
+    const newTask: Task = {
+      id: crypto.randomUUID(),
+      created_at: new Date().toISOString(),
+      nome: cleanTitle,
+      status: 'não iniciada',
+      prioridade: 'Baixa',
+      categoria: 'Programar',
+      responsavel: null,
+      inicio: null,
+      prazo: null,
+      descricao: null,
+      frequencia: null,
+      dimensao:
+        selectedDimensions.length === 1 && selectedDimensions[0] !== 'favoritas'
+          ? selectedDimensions[0]
+          : null,
+      concluida_em: null,
+      user_id: userId || '',
+      ordem_manual: maxOrder + 1,
+      is_favorite: false,
+      parent_id: null,
+      is_personal: isPersonalScope,
+    };
+
+    const prevTasks = localTasks;
+    setLocalTasks((prev) => [newTask, ...prev]);
+    setQuickTaskTitle('');
+
+    try {
+      await saveTask(newTask);
+    } catch (err) {
+      setLocalTasks(prevTasks);
+      const msg = err instanceof Error ? err.message : String(err);
+      alert('Erro ao criar tarefa rápida: ' + msg);
+    }
   };
 
   const handleCreateInlineSubtask = async (parentTask: Task) => {
@@ -2233,6 +2349,7 @@ export function TasksView({
             onReorderSiblings={handleTreeReorderSiblings}
             onCreateChild={handleTreeCreateChild}
             onCreateSibling={handleTreeCreateSibling}
+            isPrivacyMasked={isPrivacyMasked}
           />
         ))}
 
@@ -2277,9 +2394,11 @@ export function TasksView({
             <button
               type="button"
               onClick={() => void handleCreateInlineSubtask(rootTask)}
-              className="text-[11px] font-bold text-[#FFCC00] hover:underline px-1.5 cursor-pointer"
+              aria-label="Salvar subtarefa"
+              title="Adicionar subtarefa"
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--accent-secondary)] text-[var(--on-accent-secondary)] font-black hover:brightness-110 transition-all cursor-pointer"
             >
-              Salvar
+              <span className="material-symbols-outlined text-[16px]">chevron_right</span>
             </button>
             <button
               type="button"
@@ -2313,6 +2432,67 @@ export function TasksView({
 
   return (
     <div className="w-full flex flex-col relative">
+
+      {/* Aviso de Criptografia & Privacidade de Tarefas (padrão Cofre/Cuidados) */}
+      {displayMode !== 'eventos' && (
+        <div
+          role="status"
+          className="mb-3 rounded-2xl border-2 border-emerald-500/45 bg-emerald-500/10 dark:bg-emerald-500/15 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-sm"
+        >
+          <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+            <div className="w-8 h-8 rounded-xl bg-emerald-600 dark:bg-emerald-500 text-white dark:text-slate-950 flex items-center justify-center shrink-0 shadow-sm">
+              <span className="material-symbols-outlined text-[18px]">verified_user</span>
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-900 dark:text-emerald-200">
+                  Tarefas Protegidas com Criptografia Privada
+                </span>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-600/15 text-emerald-900 dark:bg-emerald-400/20 dark:text-emerald-200 border border-emerald-600/30 dark:border-emerald-400/30">
+                  AES-256-GCM
+                </span>
+              </div>
+              <p className="text-[11px] text-emerald-950/90 dark:text-emerald-100/90 mt-0.5 leading-snug">
+                Títulos e descrições de tarefas e subtarefas são cifrados no servidor antes da gravação no banco.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={toggleStartPrivacyMasked}
+              aria-pressed={startPrivacyMasked}
+              title="Quando ativo, as tarefas iniciam sempre ocultas ao abrir a página"
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                startPrivacyMasked
+                  ? 'bg-emerald-600/20 text-emerald-900 dark:text-emerald-200 border-emerald-500/50'
+                  : 'bg-surface/80 text-fg-muted hover:text-fg border-border-subtle'
+              }`}
+            >
+              <span className="material-symbols-outlined text-[14px]">
+                {startPrivacyMasked ? 'lock' : 'lock_open'}
+              </span>
+              <span>Iniciar fechado</span>
+            </button>
+            <button
+              type="button"
+              onClick={togglePrivacyMask}
+              aria-pressed={isPrivacyMasked}
+              title={isPrivacyMasked ? 'Revelar títulos e descrições das tarefas' : 'Ocultar títulos e descrições das tarefas (Olho de Privacidade)'}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                isPrivacyMasked
+                  ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300 border-amber-500/50'
+                  : 'bg-surface/80 text-fg-secondary hover:text-fg border-border-subtle'
+              }`}
+            >
+              <span className="material-symbols-outlined text-[15px]">
+                {isPrivacyMasked ? 'visibility_off' : 'visibility'}
+              </span>
+              <span>{isPrivacyMasked ? 'Privado' : 'Ocultar'}</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ========================================================
           BARRA DE COMANDO UNIFICADA (Unified Command Toolbar)
@@ -2508,7 +2688,7 @@ export function TasksView({
           </div>
 
           {/* Lado Direito: Ações (Filtros, Colunas, Foco, Criação, Contadores) */}
-          <div className="flex items-center gap-2 justify-end shrink-0 flex-wrap" data-tour="tasks-toolbar">
+          <div className="flex items-center gap-2 justify-end min-w-0 flex-wrap" data-tour="tasks-toolbar">
             {/* Contador de tarefas e Bulk Edit */}
             <div className="flex items-center text-fg-muted text-[11px] font-bold px-2.5 py-1 bg-app rounded-lg border border-border-subtle h-[34px] text-fg-muted">
               <span className="text-accent-secondary text-xs mr-1">{processedTasks.length}</span>
@@ -2712,6 +2892,19 @@ export function TasksView({
                   {desktopTaskLayout === 'cards' ? 'table_rows' : 'view_agenda'}
                 </span>
                 <span>{desktopTaskLayout === 'cards' ? 'Tabela' : 'Cards'}</span>
+              </button>
+            )}
+
+            {/* Importar de print do WhatsApp */}
+            {displayMode !== 'eventos' && (
+              <button
+                type="button"
+                onClick={() => setIsScreenshotModalOpen(true)}
+                className="h-[34px] bg-app border border-border-subtle text-fg font-bold px-2.5 py-1 text-xs rounded-lg hover:bg-surface-hover hover:border-[var(--accent-primary)] transition-colors shrink-0 flex items-center gap-1 cursor-pointer"
+                title="Importar tarefas a partir de print do WhatsApp"
+              >
+                <span className="material-symbols-outlined text-[16px] text-[var(--accent-primary)]">screenshot_region</span>
+                <span className="hidden sm:inline">Importar de print</span>
               </button>
             )}
 
@@ -3185,7 +3378,7 @@ export function TasksView({
                     className="p-2.5 rounded-lg bg-surface border border-border-subtle flex items-center justify-between gap-2 text-xs"
                   >
                     <div className="min-w-0 flex-1">
-                      <span className="font-semibold text-fg block truncate">{task.nome}</span>
+                      <span className="font-semibold text-fg block truncate">{maskTaskText(task.nome)}</span>
                       <span className="text-[10px] text-fg-muted">{task.categoria || 'Geral'}</span>
                     </div>
                     <button
@@ -3224,6 +3417,37 @@ export function TasksView({
 
       {viewMode === 'list' && displayMode !== 'eventos' && (
         <div data-tour="tasks-main-view" className="flex flex-col gap-2 mt-4 custom-scrollbar w-full relative" style={{ minHeight: '600px' }}>
+          {/* Input rápido inline de nova tarefa com botão › */}
+          <div className="flex items-center gap-2 rounded-xl border border-border-subtle bg-surface/80 px-3 py-1.5 focus-within:border-[var(--accent-secondary)] transition-colors">
+            <span className="material-symbols-outlined text-[16px] text-fg-muted shrink-0">add_task</span>
+            <input
+              type="text"
+              value={quickTaskTitle}
+              onChange={(e) => setQuickTaskTitle(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  if (e.nativeEvent.isComposing) return;
+                  e.preventDefault();
+                  void handleCreateQuickTask();
+                } else if (e.key === 'Escape') {
+                  setQuickTaskTitle('');
+                }
+              }}
+              placeholder="Nova tarefa rápida... (pressione Enter ou ›)"
+              className="flex-1 min-w-0 bg-transparent text-xs text-fg placeholder:text-fg-muted focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => void handleCreateQuickTask()}
+              disabled={!quickTaskTitle.trim()}
+              aria-label="Adicionar tarefa rápida"
+              title="Adicionar tarefa rápida"
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--accent-secondary)] text-[var(--on-accent-secondary)] font-black hover:brightness-110 transition-all disabled:opacity-40 cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[16px]">chevron_right</span>
+            </button>
+          </div>
+
           {/* Opção A — Desktop Cards com Pílulas Acima do Título (sem scroll horizontal) */}
           {desktopTaskLayout === 'cards' && (
             <div className="hidden md:flex flex-col gap-2.5">
@@ -3470,19 +3694,6 @@ export function TasksView({
                               <span className="material-symbols-outlined text-[17px]">playlist_add</span>
                             </button>
                           )}
-                          {!task.parent_id && enableSubtasks && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        openInlineSubtaskInput(task.id);
-                      }}
-                      className="text-fg-muted hover:text-[#FFCC00] cursor-pointer"
-                      title="Adicionar subtarefa rápida (rascunho)"
-                    >
-                      <span className="material-symbols-outlined text-[18px]">playlist_add</span>
-                    </button>
-                  )}
                   {!task.parent_id && (
                             <button
                               type="button"
@@ -3516,7 +3727,7 @@ export function TasksView({
                       <div className="pl-6 min-w-0">
                         <div className="flex items-center gap-2">
                           <h3 className="text-[15px] font-bold text-fg leading-snug">
-                            <HighlightedText text={task.nome} highlight={searchTerm} />
+                            <HighlightedText text={maskTaskText(task.nome)} highlight={isPrivacyMasked ? '' : searchTerm} />
                           </h3>
                           {(task as any).custom_fields?.foto_url && (
                             <a
@@ -3548,9 +3759,9 @@ export function TasksView({
                                   : 'line-clamp-2'
                               }`}
                             >
-                              <HighlightedText text={task.descricao} highlight={searchTerm} />
+                              <HighlightedText text={maskTaskText(task.descricao)} highlight={isPrivacyMasked ? '' : searchTerm} />
                             </p>
-                            {!advancedSettings?.auto_expand_descriptions && (task.descricao.length > 100 || task.descricao.includes('\n')) && (
+                            {!isPrivacyMasked && !advancedSettings?.auto_expand_descriptions && (task.descricao.length > 100 || task.descricao.includes('\n')) && (
                               <button
                                 type="button"
                                 onClick={(e) => toggleTaskExpansion(task.id, e)}
@@ -3735,7 +3946,7 @@ export function TasksView({
                       </td>
 
                       {/* Título / Descrição */}
-                      <td className="py-2.5 px-3 text-sm font-medium text-white break-words" title={task.descricao || ''}>
+                      <td className="py-2.5 px-3 text-sm font-medium text-white break-words" title={isPrivacyMasked ? '' : (task.descricao || '')}>
                         <div className={`flex items-center gap-2 ${task.parent_id ? 'pl-3 border-l-2 border-[#FFCC00] ml-4 scale-[0.97] origin-left' : ''}`}>
                           {!task.parent_id && localTasks.some(t => t.parent_id === task.id) && (
                             <button onClick={(e) => toggleExpand(e, task.id)} className="text-fg-muted hover:text-white transition-colors flex items-center justify-center shrink-0">
@@ -3744,7 +3955,7 @@ export function TasksView({
                           )}
                           <div className="flex flex-col min-w-0">
                             <div className="flex items-center gap-2">
-                              <HighlightedText text={task.nome} highlight={searchTerm} />
+                              <HighlightedText text={maskTaskText(task.nome)} highlight={isPrivacyMasked ? '' : searchTerm} />
                               {(task as any).custom_fields?.foto_url && (
                                 <a href={(task as any).custom_fields.foto_url} target="_blank" rel="noopener noreferrer" className="text-fg-muted hover:text-accent-primary flex items-center transition-colors" title="Ver foto">
                                   <span className="material-symbols-outlined text-[16px]">image</span>
@@ -3762,9 +3973,9 @@ export function TasksView({
                             {task.descricao && (
                               <div className="mt-0.5 flex flex-col items-start w-full pr-2">
                                 <div className={`text-xs text-fg-secondary transition-all ${(expandedTasks.includes(task.id) || advancedSettings?.auto_expand_descriptions) ? 'whitespace-pre-wrap' : 'line-clamp-1'}`}>
-                                  <HighlightedText text={task.descricao} highlight={searchTerm} />
+                                  <HighlightedText text={maskTaskText(task.descricao)} highlight={isPrivacyMasked ? '' : searchTerm} />
                                 </div>
-                                {(!advancedSettings?.auto_expand_descriptions && (task.descricao.length > 80 || task.descricao.includes('\n'))) && (
+                                {(!isPrivacyMasked && !advancedSettings?.auto_expand_descriptions && (task.descricao.length > 80 || task.descricao.includes('\n'))) && (
                                   <button
                                     onClick={(e) => toggleTaskExpansion(task.id, e)}
                                     className="text-accent-primary text-[10px] font-bold mt-0.5 flex items-center hover:underline"
@@ -3971,7 +4182,7 @@ export function TasksView({
                   <div>
                     <h3 className="text-sm font-bold text-fg mb-1">
                       <div className="flex items-center gap-2">
-                        <HighlightedText text={task.nome} highlight={searchTerm} />
+                        <HighlightedText text={maskTaskText(task.nome)} highlight={isPrivacyMasked ? '' : searchTerm} />
                         {(task as any).custom_fields?.foto_url && (
                           <a href={(task as any).custom_fields.foto_url} target="_blank" rel="noopener noreferrer" className="text-fg-muted hover:text-accent-primary flex items-center transition-colors" title="Ver foto">
                             <span className="material-symbols-outlined text-[16px]">image</span>
@@ -4007,9 +4218,9 @@ export function TasksView({
                     {task.descricao && (
                       <div className="mt-1 flex flex-col items-start w-full">
                         <p className={`text-[11px] text-fg-secondary transition-all ${(expandedTasks.includes(task.id) || advancedSettings?.auto_expand_descriptions) ? 'whitespace-pre-wrap' : 'line-clamp-2'}`}>
-                          <HighlightedText text={task.descricao} highlight={searchTerm} />
+                          <HighlightedText text={maskTaskText(task.descricao)} highlight={isPrivacyMasked ? '' : searchTerm} />
                         </p>
-                        {(!advancedSettings?.auto_expand_descriptions && (task.descricao.length > 100 || task.descricao.includes('\n'))) && (
+                        {(!isPrivacyMasked && !advancedSettings?.auto_expand_descriptions && (task.descricao.length > 100 || task.descricao.includes('\n'))) && (
                           <button
                             onClick={(e) => toggleTaskExpansion(task.id, e)}
                             className="text-accent-primary text-[10px] font-bold mt-1 flex items-center hover:underline"
@@ -4069,7 +4280,7 @@ export function TasksView({
                 {task.descricao && (
                   <div className="mt-2 text-xs text-gray-300">
                     <div className="font-semibold text-gray-500 mb-1">Descrição</div>
-                    <div className="whitespace-pre-wrap">{task.descricao}</div>
+                    <div className="whitespace-pre-wrap">{maskTaskText(task.descricao)}</div>
                   </div>
                 )}
               </div>
@@ -4151,7 +4362,17 @@ export function TasksView({
           currentDate={calendarCurrentDate}
           onDateChange={setCalendarCurrentDate}
           format={viewMode === 'monthly' ? 'monthly' : 'weekly'}
-          tasks={displayMode === 'eventos' ? [] : processedTasks}
+          tasks={
+            displayMode === 'eventos'
+              ? []
+              : isPrivacyMasked
+                ? processedTasks.map((t) => ({
+                    ...t,
+                    nome: '••••••••••••',
+                    descricao: t.descricao ? '••••••••••••' : t.descricao,
+                  }))
+                : processedTasks
+          }
           events={displayMode === 'tarefas' ? [] : processedEvents}
           onTaskClick={(t) => { setTaskToEdit(t); setIsModalOpen(true); }}
           onEventClick={(e) => { setEventToEdit(e); setIsEventModalOpen(true); }}
@@ -4282,6 +4503,16 @@ export function TasksView({
         onSuccess={() => {
           setIsImportModalOpen(false);
           window.location.reload();
+        }}
+      />
+
+      <ImportScreenshotModal
+        isOpen={isScreenshotModalOpen}
+        onClose={() => setIsScreenshotModalOpen(false)}
+        dimensions={mergedDimensions}
+        onTasksCreated={(created) => {
+          setLocalTasks((prev) => [...created, ...prev]);
+          setIsScreenshotModalOpen(false);
         }}
       />
 

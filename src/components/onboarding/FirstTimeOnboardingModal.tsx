@@ -7,6 +7,7 @@ import { ThemedAurtisticLogo } from '@/components/theme/ThemedAurtisticLogo';
 import { useTheme } from '@/components/theme/ThemeProvider';
 import { useCoachMarks } from './CoachMarksProvider';
 import { THEME_PALETTES, ThemePaletteId, ThemeMode } from '@/lib/theme-config';
+import { THEME_DENSITY_OPTIONS } from '@/types/theme-preferences';
 import {
   ModulesConfig,
   MODULES_STORAGE_KEY,
@@ -62,7 +63,18 @@ export function FirstTimeOnboardingModal({
   const [isOpen, setIsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'modules' | 'theme'>('modules');
   const [isSaving, setIsSaving] = useState(false);
-  const { mode, palette, setThemeMode, setThemePalette } = useTheme();
+  const {
+    mode,
+    effectivePalette,
+    density,
+    reducedMotion,
+    overrideOrgTheme,
+    setThemeMode,
+    setThemePalette,
+    setThemeDensity,
+    setReducedMotion,
+    setOverrideOrgTheme,
+  } = useTheme();
   const { startTour } = useCoachMarks();
   const router = useRouter();
   const pathname = usePathname();
@@ -474,7 +486,7 @@ export function FirstTimeOnboardingModal({
                   </span>
                   <div className="space-y-1.5">
                     {Object.entries(THEME_PALETTES).map(([key, pal]) => {
-                      const isSelected = palette === key;
+                      const isSelected = effectivePalette === key;
                       return (
                         <button
                           key={key}
@@ -505,6 +517,77 @@ export function FirstTimeOnboardingModal({
                               check_circle
                             </span>
                           )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Forçar Tema */}
+                <div className="pt-2 border-t border-border-subtle">
+                  <div className="flex items-center justify-between gap-3 rounded-xl bg-app border border-border-subtle p-3">
+                    <div className="min-w-0">
+                      <span className="text-xs font-bold text-fg block">Forçar tema</span>
+                      <p className="text-[11px] text-fg-muted leading-snug mt-0.5">
+                        Mantém o tema escolhido em toda a plataforma, ignorando trocas automáticas em LabDiv, Show de Física e HUB Studio.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={overrideOrgTheme}
+                      aria-label="Forçar tema"
+                      onClick={() => setOverrideOrgTheme(!overrideOrgTheme)}
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                        overrideOrgTheme ? 'bg-[var(--accent-primary)]' : 'bg-surface-hover border border-border-strong'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                          overrideOrgTheme ? 'translate-x-6' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Densidade & Menos Movimento */}
+                <div className="space-y-2 pt-2 border-t border-border-subtle">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-black uppercase tracking-wider text-fg-muted">
+                      Densidade da Interface
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={reducedMotion}
+                      onClick={() => setReducedMotion(!reducedMotion)}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                        reducedMotion
+                          ? 'bg-[var(--accent-primary)]/15 border-[var(--accent-primary)] text-fg'
+                          : 'bg-app border-border-subtle text-fg-muted hover:text-fg'
+                      }`}
+                    >
+                      <span className="material-symbols-outlined text-[14px]">motion_photos_off</span>
+                      Menos movimento
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {THEME_DENSITY_OPTIONS.map((opt) => {
+                      const isActive = density === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setThemeDensity(opt.id)}
+                          className={`p-2 rounded-xl border flex items-center justify-center gap-1.5 text-xs font-bold transition-all cursor-pointer ${
+                            isActive
+                              ? 'bg-surface border-[var(--accent-primary)] text-fg shadow-sm'
+                              : 'bg-app text-fg-secondary border-border-subtle hover:bg-surface-hover'
+                          }`}
+                        >
+                          <span className="material-symbols-outlined text-[15px]">{opt.icon}</span>
+                          {opt.label}
                         </button>
                       );
                     })}

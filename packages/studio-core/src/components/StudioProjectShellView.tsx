@@ -91,6 +91,7 @@ export function StudioProjectShellView() {
   const [detail, setDetail] = useState<StudioProjectDetailPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<StudioProjectPhase>('sugestao');
+  const [elaboracaoDocId, setElaboracaoDocId] = useState<string>('');
   const [criacaoSurface, setCriacaoSurface] = useState<
     'overview' | 'imagem' | 'grafica' | 'video' | 'hub_composer'
   >('overview');
@@ -569,6 +570,8 @@ export function StudioProjectShellView() {
                   comments={detail.comments || []}
                   capabilities={caps}
                   currentUserId={currentUserId}
+                  activeDocId={elaboracaoDocId}
+                  onSelectDoc={setElaboracaoDocId}
                   onRefresh={loadDetail}
                 />
                 {!isSimple && (detail.documents || []).length > 0 && (
@@ -579,6 +582,8 @@ export function StudioProjectShellView() {
                     commits={detail.commits || []}
                     members={detail.members || []}
                     canManageBranches={Boolean(caps.isOrgAdmin || caps.isOrgOwner)}
+                    activeDocId={elaboracaoDocId}
+                    onSelectDoc={setElaboracaoDocId}
                     onRefresh={loadDetail}
                   />
                 )}

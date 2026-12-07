@@ -1,16 +1,15 @@
 # Active State — Aurtistic
-Atualizado em: 2026-12-03T23:23:30-03:00
+Atualizado em: 2026-12-07T01:08:00-03:00
 
-## Bloco 1 (Waves 1–4) — CONCLUÍDO ✅
-- **Wave 1:** Migration `29_studio_unlimited_drafts_and_org_trash.sql` (rascunhos infinitos por `draft_id` + Lixeira da Org com soft-delete e RBAC admin no `DELETE`), helper `formatSavedTime(ts)` contra `Invalid Date`, correção de key duplicada `resume-1` em `StudioLauncherView.tsx`, remoção do limite de 3 slots em `/api/studio/drafts`, `StudioContext.tsx`, `studio-idb.ts` e `useStudioAutoSave.ts`.
-- **Wave 2:** Endpoint `POST /api/vault/copy-to-org` em `servidor/server.js` (cópia de arquivo individual para `.studio-assets/<projectId>/<arquivo>`), integração em `resolvePersonalMediaForOrg` (`studio-transfer-actions.ts`), limite visual de 9 cards + `Ver todos` + menu `...` (`Mover / Copiar`, `Duplicar`, `Mover para Lixeira`) + aba Lixeira com RBAC em `StudioLauncherView.tsx`.
-- **Wave 3:** `devIndicators: false` em `next.config.ts`, `Navbar.tsx` sem overflow em `375px`, CTA unificado `Compartilhar` (`share`) inclusive no Modo Projeto, popovers fechando com `pointerdown`/`Escape`, pílula Undo/Redo limpa, painéis laterais `dual-studio` reais + `stageBounds`, pílula `1 / N ▾` acima do canvas, setas `‹`/`›`, swipe/drag horizontal, preview real da tela vizinha, reordenação drag-and-drop + `↑`/`↓` e clique fora desselecionando.
-- **Wave 4:** `StudioFanMenu.tsx` fecha com clique/toque fora ou `Escape`, `enableDesktopFanMenu` conectado ao `workspaceLayout`, ferramentas de arquivo abrindo nos painéis laterais em `md+`.
-
-## Portões
-- `npm run verify:silent` (TSC + ESLint + `server.js`): ✅
-- `wave3_studio.test.mjs`, `wave4_fan_menu.test.mjs`, `test_wave1_unified_save_and_branches.mjs`, `test_wave2_transfer_and_branches.mjs`: ✅
-- Nota: `test_studio_stability_and_isolation.mjs` falhou ao compilar `studio-session-keys.ts` isolado no `/tmp` sem `studio-helpers.ts` (será unificado na Wave 7).
+## Bloco 1 (Waves 1–7) — CONCLUÍDO ✅
+- **Wave 4 (ajustes):** `UserVaultWorkspace.tsx` validado com `finalNewPath` no fluxo `409 → auto_rename` para `cascadeFolderUpdateAction` e destaque de pasta recortada (Grade e Lista) atualizado para `border-[var(--accent-primary)]`.
+- **Wave 5 (CONCLUÍDA ✅):** Schema `PlatformThemePreferences` (`theme-preferences.ts`) unificando aparência, paleta, densidade, `reducedMotion` e módulos + trava garantindo >=1 módulo da Home ativo (`ThemeProvider.tsx`, `ThemeDropdownSection.tsx`, `theme-preferences.ts`) e ajuste em `verify_theme_and_tour.mjs` para `getPaletteIconHref`.
+- **Wave 6 (CONCLUÍDA ✅):** Criação de tarefas via print do WhatsApp — `screenshot-task-parser.ts`, `screenshot-image-client.ts`, `POST /api/tasks/from-screenshot`, `createTasksBatchAction`, `ImportScreenshotModal.tsx` (drag handle dedicado `touch-none`), botão em `TasksView.tsx`.
+- **Wave 7 (Hardening — CONCLUÍDA ✅):**
+  - **SSR & Bundles:** Paralelização `Promise.all` em `studio/page.tsx` e `labdiv/page.tsx`; `next/dynamic` em `DesignerPageClient.tsx` (removido barrel `@aurtistic/studio-core`), `StudioAvScriptEditor`, `SelfCareHub`, `ImportScreenshotModal` e modais secundários em `TasksView.tsx`; `content-visibility: auto` em `TaskTreeNode.tsx`, `UserVaultWorkspace.tsx` e `GooglePhotosTimelineView.tsx`; listeners `scroll` com `{ passive: true }`.
+  - **Banco (Supabase MCP) & Edge:** Migration `41_wave7_perf_indexes.sql` aplicada (`idx_ufi_shortcuts_partial` reduziu query de atalhos de `5.721 ms` / 337 buffers para `1.228 ms` / 2 buffers); `ETag` + `304 Not Modified` + `Vary: Origin` + `private`/`public` `Cache-Control` em `/api/tenant/thumb` (`servidor/server.js`) preservando Wave 0.
+  - **Observabilidade & Testes:** Fix de hydration mismatch (`React #418`) em `ThemedTopLoader`, fix de corte do avatar em `390px` na `AurtisticNavbar.tsx`, `ModuleErrorBoundary.tsx` por módulo em `AurtisticWorkspaceClient.tsx`, suítes `wave0`/`wave2`/`wave4`/`wave5`/`wave6` integradas em `npm run verify:full`, e suíte Playwright `wave7_e2e_smoke.mjs` (3 viewports × 2 temas, 0 console/hydration errors).
+- **Portões:** `sync-studio-core --check` ✅ | `npm run verify:full` ✅ | `wave7_e2e_smoke.mjs` ✅.
 
 ## Plano v4 (Waves 1–6)
 - **Wave 1 (CONCLUÍDA ✅):** Migration `33_wave1_material_request_and_temp_quota.sql`, `dimensions-helper.ts` em `studio-core` (reexportado em `src/lib/`), `InlineDimensionCreator.tsx`, `selector-usage-sort.ts`, fix de ticket/draftTaskId/Org Vault/jaula 10 MB (`.workspace-attachments/<userId>/`) e GC em `servidor/server.js`.

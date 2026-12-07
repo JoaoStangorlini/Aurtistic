@@ -27,8 +27,16 @@ const StudioRevisionHistoryDrawer = dynamic(
   { ssr: false }
 );
 
-const StudioAvScriptEditor = React.lazy(() =>
-  import('./StudioAvScriptEditor').then((m) => ({ default: m.StudioAvScriptEditor }))
+const StudioAvScriptEditor = dynamic(
+  () => import('./StudioAvScriptEditor').then((m) => m.StudioAvScriptEditor),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="min-h-[260px] flex items-center justify-center text-xs font-mono text-fg-muted animate-pulse">
+        Carregando editor de roteiro A/V...
+      </div>
+    ),
+  }
 );
 
 const StudioWordDocEditor = dynamic(
@@ -77,6 +85,8 @@ export interface StudioScriptWorkbenchProps {
   comments: StudioProjectComment[];
   capabilities: StudioApprovalCapabilities;
   currentUserId?: string;
+  activeDocId?: string;
+  onSelectDoc?: (docId: string) => void;
   onRefresh: () => Promise<void>;
 }
 
@@ -95,6 +105,8 @@ export function StudioScriptWorkbench({
   comments,
   capabilities,
   currentUserId,
+  activeDocId,
+  onSelectDoc,
   onRefresh,
 }: StudioScriptWorkbenchProps) {
   const adapter = useStudioHostAdapter();
@@ -102,7 +114,23 @@ export function StudioScriptWorkbench({
   const isLatexFormat = isLatexProject(project.project_type);
   const isProjectApproved = project.phase === 'aprovado';
 
-  const [selectedDocId, setSelectedDocId] = useState<string>(documents[0]?.id || '');
+  const [selectedDocId, setSelectedDocId] = useState<string>(activeDocId || documents[0]?.id || '');
+  const selectDoc = useCallback(
+    (docId: string) => {
+      setSelectedDocId(docId);
+      onSelectDoc?.(docId);
+    },
+    [onSelectDoc]
+  );
+
+  useEffect(() => {
+    if (activeDocId && documents.some((d) => d.id === activeDocId)) {
+      setSelectedDocId(activeDocId);
+    } else if (!documents.some((d) => d.id === selectedDocId)) {
+      setSelectedDocId(documents[0]?.id || '');
+    }
+  }, [activeDocId, documents, selectedDocId]);
+
   const activeDoc = documents.find((d) => d.id === selectedDocId) || documents[0] || null;
 
   const docBranches = useMemo(
@@ -475,7 +503,7 @@ export function StudioScriptWorkbench({
     }
     setNewFileName('');
     setNewFileOpen(false);
-    if (res.document) setSelectedDocId(res.document.id);
+    if (res.document) selectDoc(res.document.id);
     await onRefresh();
   };
 
@@ -584,7 +612,7 @@ export function StudioScriptWorkbench({
         return;
       }
       if (applied.proposalDocumentId) {
-        setSelectedDocId(applied.proposalDocumentId);
+        selectDoc(applied.proposalDocumentId);
       }
       if (preview.generatedContent) {
         syncedContentRef.current = preview.generatedContent;
@@ -614,7 +642,7 @@ export function StudioScriptWorkbench({
       return;
     }
     setProposalSyncReview(null);
-    if (res.proposalDocumentId) setSelectedDocId(res.proposalDocumentId);
+    if (res.proposalDocumentId) selectDoc(res.proposalDocumentId);
     if (res.branch) setSelectedBranchId(res.branch.id);
     setNotice(
       isSimple
@@ -640,7 +668,7 @@ export function StudioScriptWorkbench({
       return;
     }
     setProposalSyncReview(null);
-    if (res.proposalDocumentId) setSelectedDocId(res.proposalDocumentId);
+    if (res.proposalDocumentId) selectDoc(res.proposalDocumentId);
     syncedContentRef.current = proposalSyncMergedText;
     setDraftText(proposalSyncMergedText);
     dirtyRef.current = false;
@@ -895,7 +923,7 @@ export function StudioScriptWorkbench({
               key={d.id}
               type="button"
               onClick={() => {
-                setSelectedDocId(d.id);
+                selectDoc(d.id);
                 setSelectedBranchId('');
                 setMode('read');
                 setDocSyncPreview(null);
@@ -1346,7 +1374,7 @@ export function StudioScriptWorkbench({
               handleDraftChange(next);
             }}
             onSelectDoc={(docId) => {
-              setSelectedDocId(docId);
+              selectDoc(docId);
               setSelectedBranchId('');
             }}
             onCreateLatexFile={isProjectApproved ? undefined : handleCreateFileSubmit}
@@ -1444,19 +1472,19 @@ export function StudioScriptWorkbench({
           )}
 
           {!isSimple && (
-            <div className="flex flex-col sm:flex-row gap-2">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 min-w-0">
               <input
                 type="text"
                 value={commitMessage}
                 onChange={(e) => setCommitMessage(e.target.value)}
                 placeholder="Mensagem do commit (ex.: Ajustar gancho inicial)..."
-                className="flex-1 px-3 py-2 rounded-xl bg-app border border-border-subtle text-fg"
+                className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-app border border-border-subtle text-fg"
               />
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void handleManualSave()}
-                className="px-4 py-2 rounded-xl bg-accent-primary text-on-accent-primary hover:bg-accent-primary-hover font-bold cursor-pointer disabled:opacity-50"
+                className="px-4 py-2 rounded-xl bg-accent-primary text-on-accent-primary hover:bg-accent-primary-hover font-bold cursor-pointer disabled:opacity-50 shrink-0 max-w-full whitespace-nowrap"
               >
                 {isProjectApproved && activeBranch.is_main
                   ? 'Enviar Commit Pós-Aprovação'

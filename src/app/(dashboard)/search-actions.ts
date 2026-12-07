@@ -12,6 +12,7 @@ import {
   type GlobalSearchResultItem,
   type WorkspaceTag,
 } from '@/lib/workspace-tags';
+import { decryptTaskList } from '@/lib/task-crypto';
 
 type CompactTag = { id: string; name: string; slug: string; color: string };
 
@@ -223,18 +224,16 @@ export async function globalSearchAction(rawQuery: string): Promise<GlobalSearch
       ? `and(organization_id.is.null,user_id.eq.${user.id}),organization_id.in.(${orgIdList.join(',')})`
       : `and(organization_id.is.null,user_id.eq.${user.id})`;
 
-  // Tasks
+  // Tasks (decifra em memória pois nome/descricao usam enc:v1:)
   const taskPromise = (() => {
     if (hasTagFilter && taggedIdsByType.task.size === 0) return Promise.resolve({ data: [] });
     let q = supabase
       .from('tasks')
       .select('id, nome, status, descricao, user_id, organization_id')
       .or(taskScopeFilter)
-      .limit(40);
+      .limit(likePattern ? 150 : 40);
     if (hasTagFilter) {
       q = q.in('id', Array.from(taggedIdsByType.task));
-    } else if (likePattern) {
-      q = q.ilike('nome', likePattern);
     }
     return q;
   })();
@@ -321,9 +320,15 @@ export async function globalSearchAction(rawQuery: string): Promise<GlobalSearch
 
   // 6. Monta resultados filtrados e enriquecidos
   const taskResults: GlobalSearchResultItem[] = [];
-  for (const t of taskRes.data || []) {
+  for (const t of decryptTaskList(taskRes.data || [])) {
     if (!isScopeAuthorized(user.id, authorizedOrgIds, t.organization_id, t.user_id)) continue;
-    if (textLower && !String(t.nome || '').toLowerCase().includes(textLower)) continue;
+    if (
+      textLower &&
+      !String(t.nome || '').toLowerCase().includes(textLower) &&
+      !String(t.descricao || '').toLowerCase().includes(textLower)
+    ) {
+      continue;
+    }
     const orgId = t.organization_id ? String(t.organization_id) : null;
     const orgMeta = orgId ? orgMetaById.get(orgId) : null;
     taskResults.push({
