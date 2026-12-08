@@ -73,6 +73,7 @@ import { SelfCareAlarmProvider } from "@/components/cuidados/SelfCareAlarmProvid
 import { VaultUploadProvider } from "@/contexts/VaultUploadContext";
 import { GlobalUploadDock } from "@/components/servidor/GlobalUploadDock";
 import { VaultUploadManagerModal } from "@/components/servidor/VaultUploadManagerModal";
+import { SwUpdateHandler } from "@/components/pwa/SwUpdateHandler";
 
 export default async function RootLayout({
   children,
@@ -249,6 +250,7 @@ export default async function RootLayout({
                   <GlobalAudioDock />
                   <GlobalUploadDock />
                   <VaultUploadManagerModal />
+                  <SwUpdateHandler />
                 </VaultUploadProvider>
               </AurtisticMediaProvider>
             </SelfCareAlarmProvider>

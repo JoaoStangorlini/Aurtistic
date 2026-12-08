@@ -81,7 +81,7 @@
 - **`src/app/embed/studio/page.tsx`** (189L): L20:EmbedStudioPage
 - **`src/app/exportar-importar/page.tsx`** (193L): L9:ExportImportPage
 - **`src/app/galeria/page.tsx`** (10L): L7:GaleriaPage
-- **`src/app/layout.tsx`** (262L): L77:RootLayout
+- **`src/app/layout.tsx`** (264L): L78:RootLayout
 - **`src/app/loading.tsx`** (27L): L4:Loading
 - **`src/app/login/LoginForm.tsx`** (59L): L8:LoginForm
 - **`src/app/login/actions.ts`** (30L): L13:login | L20:signup | L27:requestPasswordReset
@@ -96,7 +96,7 @@
 - **`src/app/s/[token]/actions.ts`** (488L): L16:VerifySharePinResult | L30:SubmitProofingResult | L49:computeShareTicketTtl | L58:signShareTicketForLink | L80:verifyLegacyScryptWithServiceRole | L128:resolveUnlockedShareLink | L242:verifySharePinAction | L292:refreshShareTicketAction | L332:submitClientProofingAction | L453:getShareLinkZipUrlAction
 - **`src/app/s/[token]/page.tsx`** (226L): L38:fetchSharePublicMeta | L97:generateMetadata | L118:ClientProofingPage | L202:ExpiredOrNotFoundView
 - **`src/app/studio/share/[token]/page.tsx`** (91L): L15:generateMetadata | L30:StudioPublicSharePage
-- **`src/app/sw.ts`** (48L): Sem exports diretos
+- **`src/app/sw.ts`** (73L): Sem exports diretos
 - **`src/app/terms/page.tsx`** (7L): L4:TermsOfUsePage
 - **`src/components/GlobalHighlighter.tsx`** (65L): L7:GlobalHighlighter
 - **`src/components/Navbar.tsx`** (242L): L12:Navbar
@@ -178,6 +178,7 @@
 - **`src/components/portfolio/InstagramMuralSection.tsx`** (527L): L18:parseInstagramPostUrl | L37:buildInstagramEmbedSrc | L42:LazyInstagramEmbedFrame | L96:InstagramMuralSection
 - **`src/components/portfolio/PhotoInspectModal.tsx`** (471L): L10:PhotoInspectItem | L16:PhotoInspectModalProps | L26:PhotoInspectModal
 - **`src/components/portfolio/PressClippingsSection.tsx`** (787L): L18:resolveDisplaySrc | L63:PressClippingsSection
+- **`src/components/pwa/SwUpdateHandler.tsx`** (90L): L9:safeReloadOnce | L18:clearRuntimeCachesAndReload | L33:SwUpdateHandler
 - **`src/components/servidor/AdminQuotaGovernancePanel.tsx`** (628L): L18:AdminQuotaGovernancePanelProps | L24:AdminQuotaGovernancePanel
 - **`src/components/servidor/FileEcosystemMenu.tsx`** (338L): L8:FileEcosystemMenuProps | L18:FileEcosystemMenu
 - **`src/components/servidor/GlobalUploadDock.tsx`** (296L): L7:formatBytes | L15:GlobalUploadDock
